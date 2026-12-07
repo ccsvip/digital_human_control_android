@@ -1,0 +1,712 @@
+package com.ccsvip.dhcontrol.ui
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ccsvip.dhcontrol.AppModel
+import com.ccsvip.dhcontrol.client.AsrTarget
+import com.ccsvip.dhcontrol.client.ConnStatus
+import com.ccsvip.dhcontrol.client.LogDir
+import com.ccsvip.dhcontrol.client.UiState
+import com.ccsvip.dhcontrol.protocol.ActionParams
+import com.ccsvip.dhcontrol.protocol.ConnectionConfig
+import com.ccsvip.dhcontrol.protocol.getCurrentTasks
+import com.ccsvip.dhcontrol.protocol.maskDeviceCode
+import com.ccsvip.dhcontrol.protocol.statusLabel
+import com.ccsvip.dhcontrol.protocol.taskDisplayName
+import com.ccsvip.dhcontrol.protocol.taskTypeLabel
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    Home("总览", Icons.Filled.Home),
+    Route("路线", Icons.Filled.Map),
+    Talk("对话", Icons.Filled.GraphicEq),
+    Device("设备", Icons.Filled.Memory),
+    Logs("报文", Icons.Filled.ReceiptLong),
+}
+
+private data class Confirm(val title: String, val body: String, val ok: String, val danger: Boolean, val run: () -> Unit)
+
+@Composable
+fun DhApp(model: AppModel) {
+    val state by model.client.state.collectAsStateWithLifecycle()
+    val snack = remember { SnackbarHostState() }
+    var tab by remember { mutableIntStateOf(0) }
+    var confirm by remember { mutableStateOf<Confirm?>(null) }
+    var micTarget by remember { mutableStateOf<AsrTarget?>(null) }
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val target = micTarget
+        micTarget = null
+        if (granted && target != null) model.client.startAsr(target)
+        else if (!granted) model.client.toast("麦克风权限被拒绝，请在系统设置中允许使用麦克风", true)
+    }
+    LaunchedEffect(state.notice?.id) {
+        val notice = state.notice ?: return@LaunchedEffect
+        snack.showSnackbar(notice.text)
+    }
+    val ask: (String, String, String, Boolean, () -> Unit) -> Unit = { title, body, ok, danger, run ->
+        confirm = Confirm(title, body, ok, danger, run)
+    }
+    val mic: (AsrTarget) -> Unit = { target ->
+        micTarget = target
+        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    Scaffold(
+        containerColor = Ink,
+        snackbarHost = { SnackbarHost(snack) },
+        bottomBar = {
+            NavigationBar(containerColor = InkRaised) {
+                Tab.entries.forEachIndexed { index, item ->
+                    NavigationBarItem(
+                        selected = tab == index,
+                        onClick = { tab = index },
+                        icon = { Icon(item.icon, item.label) },
+                        label = { Text(item.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Ink,
+                            selectedTextColor = Cyan,
+                            indicatorColor = Cyan,
+                            unselectedIconColor = TextMuted,
+                            unselectedTextColor = TextMuted,
+                        ),
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).background(Ink)) {
+            when (Tab.entries[tab]) {
+                Tab.Home -> HomePage(state, model, ask)
+                Tab.Route -> RoutePage(state, model, ask)
+                Tab.Talk -> TalkPage(state, model, ask, mic)
+                Tab.Device -> DevicePage(state, model)
+                Tab.Logs -> LogPage(state, model)
+            }
+        }
+    }
+    confirm?.let { item ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            containerColor = Card,
+            titleContentColor = TextMain,
+            textContentColor = TextMuted,
+            title = { Text(item.title) },
+            text = { Text(item.body) },
+            confirmButton = {
+                SoftButton(item.ok, true, danger = item.danger) {
+                    confirm = null
+                    item.run()
+                }
+            },
+            dismissButton = { SoftButton("取消", true) { confirm = null } },
+        )
+    }
+}
+
+@Composable
+private fun HomePage(state: UiState, model: AppModel, ask: (String, String, String, Boolean, () -> Unit) -> Unit) {
+    val client = model.client
+    var reveal by remember { mutableStateOf(false) }
+    val (task, inner) = getCurrentTasks(state.snapshot)
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Header(state) }
+        item {
+            Panel("连接") {
+                DhField("服务器", state.config.server) { client.setConfig(state.config.copy(server = it)) }
+                DhField("端口", state.config.port) { client.setConfig(state.config.copy(port = it)) }
+                DhField("设备号", state.config.deviceCode, secret = !reveal) { client.setConfig(state.config.copy(deviceCode = it)) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftButton(if (reveal) "隐藏设备号" else "显示设备号", true) { reveal = !reveal }
+                    CopyCode(state.config.deviceCode)
+                }
+                if (state.deviceHistory.isNotEmpty()) {
+                    FieldLabel("最近设备")
+                    state.deviceHistory.take(4).forEach { entry ->
+                        Text(
+                            "${entry.name.ifBlank { "未命名" }}  ${maskDeviceCode(entry.code)}",
+                            color = Cyan,
+                            modifier = Modifier.clickable { client.setConfig(state.config.copy(deviceCode = entry.code)) },
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val busy = state.status == ConnStatus.Connecting || state.status == ConnStatus.Reconnecting
+                    SoftButton(if (state.status == ConnStatus.Connected) "重新连接" else "连接", !busy) { client.connect() }
+                    SoftButton("断开", state.status != ConnStatus.Disconnected, danger = true) { client.disconnect() }
+                    SoftButton(if (state.isQuerying) "查询中" else "刷新状态", state.status == ConnStatus.Connected && !state.isQuerying) {
+                        client.requestState()
+                    }
+                }
+                state.error?.let { Text(it, color = Coral, fontSize = 13.sp) }
+                if (state.activeUrl.isNotEmpty()) Text(state.activeUrl, color = TextMuted, fontSize = 12.sp)
+            }
+        }
+        item {
+            Panel("设备与机器人") {
+                val info = state.snapshot?.deviceInfo
+                val runtime = state.runtimeDevice
+                Text(info?.deviceName ?: runtime?.name ?: "等待设备", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill(linkLabel(state), linkColor(state))
+                    Pill(if (info?.robotConnected == true) "机器人已连接" else "机器人未连接", if (info?.robotConnected == true) Green else Coral)
+                }
+                Text("电量 ${info?.robotBatteryPercent?.let { "$it%" } ?: "未知"}  ${chargeText(info?.robotCharging)}", color = TextMain)
+                Text("地址 ${info?.robotIp ?: "—"}", color = TextMuted, fontSize = 13.sp)
+                if (info != null && !info.robotNormal) Text(info.robotErrorMessage.ifBlank { "机器人异常" }, color = Coral, fontSize = 13.sp)
+                Text("最近快照 ${state.lastReceivedAt ?: "—"}", color = TextMuted, fontSize = 12.sp)
+            }
+        }
+        item {
+            Panel("当前任务") {
+                Text(state.snapshot?.command?.name ?: "没有任务流程", color = TextMain, fontWeight = FontWeight.Medium)
+                Text("主任务  ${taskTypeLabel(task)} · ${taskDisplayName(task)}", color = TextMain, fontSize = 14.sp)
+                Text(statusLabel(state.snapshot?.taskState?.status), color = Amber, fontSize = 13.sp)
+                Text("子任务  ${taskTypeLabel(inner)} · ${taskDisplayName(inner)}", color = TextMuted, fontSize = 14.sp)
+                Text(statusLabel(state.snapshot?.taskState?.innerTaskStatus), color = TextMuted, fontSize = 13.sp)
+            }
+        }
+        item {
+            ControlGrid(state, ask) { action ->
+                runCatching { client.sendAction(action) }
+                    .onSuccess { client.toast("指令已发送，等待设备状态更新") }
+                    .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+            }
+        }
+        item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun Header(state: UiState) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(CardAlt).padding(20.dp)) {
+        Text("数字人控制", color = TextMuted, fontSize = 13.sp)
+        Text("现场控制台", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text("同一条实时通道，任务、导航、音色和问答都走原接口。", color = TextMuted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun ControlGrid(state: UiState, ask: (String, String, String, Boolean, () -> Unit) -> Unit, send: (String) -> Unit) {
+    val buttons = state.snapshot?.buttons
+    data class Item(val key: String, val label: String, val danger: Boolean = false, val title: String? = null, val body: String? = null)
+    val groups = listOf(
+        "任务流程" to listOf(
+            Item("pauseTask", "暂停任务"),
+            Item("resumeTask", "继续任务"),
+            Item("skipCurrentTask", "跳过当前"),
+            Item("endTask", "结束流程", true, "结束当前任务流程？", "当前任务及其后续执行将被结束，设备会以新的状态快照确认结果。"),
+        ),
+        "对话与语音" to listOf(
+            Item("startDialogue", "开始对话"),
+            Item("interruptDialogue", "打断对话"),
+            Item("endDialogue", "结束对话"),
+            Item("endRecording", "结束录音"),
+        ),
+        "机器人" to listOf(
+            Item("stopNavigation", "停止导航", true, "停止当前导航？", "导航将停止并清理相关任务，请确认机器人当前可以安全停下。"),
+            Item("shutdownRobot", "机器人关机", true, "确认将机器人关机？", "整机关机后需要现场重新启动。请确保机器人处于安全环境，且没有正在进行的必要任务。"),
+        ),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        groups.forEach { (title, items) ->
+            Panel(title) {
+                items.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        row.forEach { item ->
+                            val enabled = state.canControl && buttons?.get(item.key) == true
+                            SoftButton(item.label, enabled, Modifier.weight(1f), item.danger) {
+                                if (item.title != null) {
+                                    ask(item.title, item.body.orEmpty(), item.label, true) { send(item.key) }
+                                } else {
+                                    send(item.key)
+                                }
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutePage(state: UiState, model: AppModel, ask: (String, String, String, Boolean, () -> Unit) -> Unit) {
+    val client = model.client
+    var point by remember { mutableStateOf("") }
+    var pointName by remember { mutableStateOf("") }
+    var showHidden by remember { mutableStateOf(false) }
+    val routes = com.ccsvip.dhcontrol.protocol.buildRoutePoints(state.snapshot, state.canControl)
+    val points = state.pointGroup?.points.orEmpty().filter { showHidden || it.isUiVisible }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Panel("讲解路线", action = { SoftButton("刷新", state.status == ConnStatus.Connected) { client.requestState() } }) {
+                if (routes.isEmpty()) Text("连接并收到任务快照后，这里显示可跳转的导航点。", color = TextMuted, fontSize = 13.sp)
+                routes.forEach { route ->
+                    val color = when (route.progress) {
+                        com.ccsvip.dhcontrol.protocol.RouteProgress.Completed -> Green
+                        com.ccsvip.dhcontrol.protocol.RouteProgress.Active -> Cyan
+                        com.ccsvip.dhcontrol.protocol.RouteProgress.Pending -> TextMuted
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text(route.name, color = TextMain)
+                            Text("步骤 ${route.stepId} · ${route.point.ifBlank { "无点位值" }}", color = TextMuted, fontSize = 12.sp)
+                        }
+                        SoftButton(if (route.canNavigate) "跳转" else colorLabel(route.progress), route.canNavigate) {
+                            ask("跳转到「${route.name}」？", "将结束当前执行，从主任务 ${route.rootIndex + 1}（步骤 ${route.stepId}）重新派发后续任务。", "确认跳转", false) {
+                                runCatching { client.sendAction("jumpToNavigationStep", ActionParams(stepId = route.stepId)) }
+                                    .onSuccess { client.toast("指令已发送，等待设备状态更新") }
+                                    .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Panel("任务模式", action = { SoftButton(if (state.taskModesLoading) "读取中" else "刷新", state.status == ConnStatus.Connected) { client.fetchTaskModes() } }) {
+                val modes = state.taskModes
+                if (modes == null) Text("连接后自动读取带路、讲解和未分配标题。", color = TextMuted, fontSize = 13.sp)
+                listOf("explain" to modes?.explain, "guide" to modes?.guide, "unassigned" to modes?.unassigned).forEach { (key, names) ->
+                    if (!names.isNullOrEmpty()) {
+                        Text(modeLabel(key), color = TextMuted, fontSize = 12.sp)
+                        names.forEach { name ->
+                            Text(name, color = if (state.canControl) Cyan else TextMuted, modifier = Modifier.clickable(enabled = state.canControl) {
+                                ask("发起任务流程「$name」？", "将通过文本提问方式向设备发送该任务指令，设备会根据当前状态处理。", "确认", false) {
+                                    runCatching { client.sendAction("textQuestion", ActionParams(text = name)) }
+                                        .onSuccess { client.toast("指令已发送，等待设备状态更新") }
+                                        .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+                                }
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Panel(
+                state.pointGroup?.name ?: "直达点位",
+                action = { SoftButton(if (state.pointGroupLoading) "读取中" else "刷新", state.status == ConnStatus.Connected) { client.fetchPoints() } },
+            ) {
+                val robot = state.snapshot?.deviceInfo?.robotConnected == true
+                val canGo = state.canControl && robot
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftButton(if (showHidden) "隐藏不可见" else "显示全部", true) { showHidden = !showHidden }
+                }
+                DhField("点位值", point) { point = it }
+                DhField("点位名称", pointName) { pointName = it }
+                SoftButton("导航到填写的点位", canGo && point.isNotBlank() && pointName.isNotBlank()) {
+                    val p = point.trim()
+                    val n = pointName.trim()
+                    ask("导航到「$n」？", "将使用点位值 $p 发起独立导航，不改变当前任务树中的步骤索引。", "开始导航", false) {
+                        runCatching { client.sendAction("navigateToPoint", ActionParams(point = p, pointName = n)) }
+                            .onSuccess { client.toast("指令已发送，等待设备状态更新") }
+                            .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+                    }
+                }
+                points.forEach { item ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, color = TextMain)
+                            Text(item.command + (if (item.isChargingPile) " · 充电桩" else "") + (if (!item.isUiVisible) " · 界面隐藏" else ""), color = TextMuted, fontSize = 12.sp)
+                        }
+                        SoftButton("前往", canGo && item.command.isNotBlank() && item.name.isNotBlank()) {
+                            ask("导航到「${item.name}」？", "将使用点位值 ${item.command} 发起独立导航，不改变当前任务树中的步骤索引。", "开始导航", false) {
+                                runCatching { client.sendAction("navigateToPoint", ActionParams(point = item.command, pointName = item.name)) }
+                                    .onSuccess { client.toast("指令已发送，等待设备状态更新") }
+                                    .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TalkPage(
+    state: UiState,
+    model: AppModel,
+    ask: (String, String, String, Boolean, () -> Unit) -> Unit,
+    mic: (AsrTarget) -> Unit,
+) {
+    val client = model.client
+    var broadcast by remember { mutableStateOf("") }
+    var question by remember { mutableStateOf("") }
+    var chat by remember { mutableStateOf("") }
+    LaunchedEffect(state.asrNote?.id) {
+        val note = state.asrNote ?: return@LaunchedEffect
+        if (!note.text.isNullOrBlank() && note.error != null) {
+            if (note.target == AsrTarget.Broadcast) broadcast = note.text else question = note.text
+        }
+        if (note.error == null && !note.text.isNullOrBlank()) {
+            if (note.target == AsrTarget.Broadcast) broadcast = "" else question = ""
+        }
+    }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Panel("播报原文") {
+                Text("设备收到 playText 后自行合成并播报，不经过问答。", color = TextMuted, fontSize = 12.sp)
+                DhField("播报内容", broadcast) { broadcast = it }
+                if (state.asrTarget == AsrTarget.Broadcast && state.asrText.isNotEmpty()) Text(state.asrText, color = Amber, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftButton("发送", state.canControl && broadcast.isNotBlank()) {
+                        runCatching { client.sendAction("playText", ActionParams(text = broadcast)) }
+                            .onSuccess { broadcast = ""; client.toast("指令已发送，等待设备状态更新") }
+                            .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+                    }
+                    SoftButton(micLabel(state, AsrTarget.Broadcast), state.status == ConnStatus.Connected) { mic(AsrTarget.Broadcast) }
+                    if (state.asrTarget == AsrTarget.Broadcast) SoftButton("说完了", true) { client.stopAsr() }
+                }
+                HistoryRow(state.broadcastHistory, state.canControl) { text ->
+                    runCatching { client.sendAction("playText", ActionParams(text = text)) }
+                        .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+                }
+            }
+        }
+        item {
+            Panel("文本提问") {
+                DhField("问题", question) { question = it }
+                if (state.asrTarget == AsrTarget.Question && state.asrText.isNotEmpty()) Text(state.asrText, color = Amber, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftButton("提问", state.canControl && question.isNotBlank()) {
+                        runCatching { client.sendAction("textQuestion", ActionParams(text = question)) }
+                            .onSuccess { question = ""; client.toast("指令已发送，等待设备状态更新") }
+                            .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+                    }
+                    SoftButton(micLabel(state, AsrTarget.Question), state.status == ConnStatus.Connected) { mic(AsrTarget.Question) }
+                    if (state.asrTarget == AsrTarget.Question) {
+                        SoftButton("说完了", true) { client.stopAsr() }
+                        SoftButton("取消", true, danger = true) { client.cancelAsr() }
+                    }
+                }
+                state.runtimeDevice?.suggestedQuestions?.forEach { text ->
+                    Text(text, color = if (state.canControl) Cyan else TextMuted, fontSize = 14.sp, modifier = Modifier.clickable(enabled = state.canControl) {
+                        runCatching { client.sendAction("textQuestion", ActionParams(text = text)) }
+                            .onSuccess { client.toast("指令已发送，等待设备状态更新") }
+                            .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+                    })
+                }
+            }
+        }
+        item {
+            Panel("问答测试", action = { SoftButton("新会话", true) { client.resetChat() } }) {
+                Text("POST /api/v1/device/voice-chat/ ，会写入该设备的对话记录。", color = TextMuted, fontSize = 12.sp)
+                DhField("测试问题", chat) { chat = it }
+                SoftButton(if (state.chatSending) "等待回答" else "发送", !state.chatSending && chat.isNotBlank()) {
+                    val text = chat
+                    chat = ""
+                    runCatching { client.sendChat(text) }.onFailure { chat = text; client.toast(it.message ?: "问答失败", true) }
+                }
+                state.chatTurns.asReversed().forEach { turn ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardAlt).padding(12.dp)) {
+                        Text(turn.question, color = TextMain, fontWeight = FontWeight.Medium)
+                        when {
+                            turn.pending -> Text("正在生成回答…", color = Amber, fontSize = 13.sp)
+                            turn.error != null -> Text(turn.error, color = Coral, fontSize = 13.sp)
+                            else -> {
+                                Text(turn.result?.answerText?.ifBlank { "（没有文本回答）" } ?: "", color = TextMuted, fontSize = 14.sp)
+                                turn.result?.followUpSuggestedQuestions?.forEach { follow ->
+                                    Text(follow, color = Cyan, fontSize = 13.sp, modifier = Modifier.clickable { client.sendChat(follow) })
+                                }
+                                val audio = turn.result?.audioBase64
+                                if (!audio.isNullOrEmpty()) {
+                                    SoftButton("播放回答", true) { client.playChatAudio(audio, turn.result.audioContentType) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevicePage(state: UiState, model: AppModel) {
+    val client = model.client
+    val context = LocalContext.current
+    var kind by remember { mutableStateOf("images") }
+    var onlineText by remember(state.presenceAlert.onlineText) { mutableStateOf(state.presenceAlert.onlineText) }
+    var offlineText by remember(state.presenceAlert.offlineText) { mutableStateOf(state.presenceAlert.offlineText) }
+    val device = state.runtimeDevice
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Panel("运行信息") {
+                if (device == null) Text("连接后从运行时配置读取。", color = TextMuted, fontSize = 13.sp)
+                else {
+                    Info("名称", device.name.ifBlank { "—" })
+                    Info("位置", listOf(device.location, device.groupName).filter { it.isNotBlank() }.joinToString(" / ").ifBlank { "—" })
+                    Info("单位", device.tenantName.ifBlank { "—" })
+                    Info("应用", device.applicationName.ifBlank { "—" })
+                    Info("授权", (device.authorizationTypeLabel.ifBlank { device.authorizationType }).ifBlank { "未知" } + if (device.expiresAt.isBlank()) "" else " · 到期 ${device.expiresAt}")
+                    Info("智能体", listOf(device.agentName, device.llmModelName).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "—" })
+                    Info("唤醒词", device.wakeWords.joinToString("、").ifBlank { "—" })
+                    Info("软件", device.softwareVersion.ifBlank { "—" })
+                    Info("系统", device.systemVersion.ifBlank { "—" })
+                    Info("心跳", device.lastHeartbeat.ifBlank { "—" })
+                    if (device.openingMessage.isNotBlank()) Text(device.openingMessage, color = TextMuted, fontSize = 13.sp)
+                }
+            }
+        }
+        item {
+            Panel("语音识别", action = { SoftButton(if (state.asrLoading) "读取中" else "刷新", state.status == ConnStatus.Connected) { client.fetchAsrStatus() } }) {
+                val asr = state.asrStatus
+                if (state.asrError != null) Text(state.asrError, color = Coral, fontSize = 13.sp)
+                if (asr == null) Text("尚未读取。", color = TextMuted, fontSize = 13.sp)
+                else {
+                    Info("已配置", if (asr.configured) "是" else "否")
+                    Info("启用", if (asr.isActive) "是" else "否")
+                    Info("模型", asr.model.ifBlank { "—" })
+                    Info("协议", asr.protocol.ifBlank { "—" })
+                    Info("VAD", "${asr.vadThreshold ?: "—"} / ${asr.vadSilenceDurationMs ?: "—"} ms")
+                }
+            }
+        }
+        item {
+            Panel("音色", action = { SoftButton(if (state.voiceLoading) "读取中" else "刷新", state.status == ConnStatus.Connected) { client.fetchVoices() } }) {
+                val current = state.currentVoice
+                Text(current?.displayName ?: "尚未知道当前音色", color = TextMain, fontWeight = FontWeight.Medium)
+                if (current != null) {
+                    SoftButton(if (state.voicePreviewing) "试听中" else "试听当前", !state.voicePreviewing) {
+                        runCatching { client.previewVoice(current) }.onFailure { client.toast(it.message ?: "试听失败", true) }
+                    }
+                }
+                state.voices.forEach { voice ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text(voice.displayName.ifBlank { voice.voiceCode }, color = TextMain)
+                            Text(listOf(com.ccsvip.dhcontrol.protocol.genderLabel(voice.gender), voice.voiceCode).filter { it.isNotBlank() }.joinToString(" · "), color = TextMuted, fontSize = 12.sp)
+                        }
+                        SoftButton("试听", !state.voicePreviewing) {
+                            runCatching { client.previewVoice(voice) }.onFailure { client.toast(it.message ?: "试听失败", true) }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        SoftButton(if (state.voiceBinding && state.currentVoice?.id == voice.id) "绑定中" else "使用", state.status == ConnStatus.Connected && !state.voiceBinding) {
+                            runCatching { client.bindVoice(voice) }.onFailure { client.toast(it.message ?: "绑定失败", true) }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Panel("资源", action = { SoftButton(if (state.resourcesLoading) "读取中" else "刷新", true) { client.fetchResources() } }) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.ccsvip.dhcontrol.protocol.RESOURCE_KINDS.forEach { (key, label) ->
+                        SoftButton(if (kind == key) "● $label" else label, true) { kind = key }
+                    }
+                }
+                val list = state.resources?.of(kind).orEmpty()
+                if (list.isEmpty()) Text("这个分类还没有资源。", color = TextMuted, fontSize = 13.sp)
+                list.forEach { item ->
+                    Column(Modifier.fillMaxWidth().clickable(enabled = item.url.isNotBlank()) {
+                        val uri = Uri.parse(item.url)
+                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    }) {
+                        Text(item.name, color = TextMain)
+                        if (item.extra.isNotBlank()) Text(item.extra, color = TextMuted, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        item {
+            Panel("上下线提醒") {
+                Text("文本里的 {name} 会换成设备名称。播报走 TTS 接口，只在这台手机上播放。", color = TextMuted, fontSize = 12.sp)
+                DhField("上线", onlineText) { onlineText = it }
+                DhField("离线", offlineText) { offlineText = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftButton(if (state.presenceAlert.enabled) "提醒已开" else "提醒已关", true) {
+                        client.setPresence(state.presenceAlert.copy(enabled = !state.presenceAlert.enabled, onlineText = onlineText, offlineText = offlineText))
+                    }
+                    SoftButton("保存文案", true) {
+                        client.setPresence(state.presenceAlert.copy(onlineText = onlineText.ifBlank { "{name}已上线" }, offlineText = offlineText.ifBlank { "{name}已离线，请及时检查" }))
+                    }
+                    SoftButton("试听上线", true) { client.testPresence(true, onlineText) }
+                    SoftButton("停止", state.presenceSpeaking || state.voicePreviewing) { client.stopSpeaking() }
+                }
+                state.presenceEvent?.let { event ->
+                    Text((if (event.online) "上线  " else "离线  ") + event.text, color = if (event.online) Green else Coral, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogPage(state: UiState, model: AppModel) {
+    var filter by remember { mutableStateOf("all") }
+    val logs = state.logs.filter { filter == "all" || it.direction.name.lowercase() == filter }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("all" to "全部", "incoming" to "接收", "outgoing" to "发送", "system" to "系统").forEach { (key, label) ->
+                    SoftButton(label, true) { filter = key }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            SoftButton("清空", state.logs.isNotEmpty(), danger = true) { model.client.clearLogs() }
+        }
+        items(logs, key = { it.id }) { entry ->
+            val color = when (entry.direction) {
+                LogDir.Incoming -> Green
+                LogDir.Outgoing -> Blue
+                LogDir.System -> TextMuted
+            }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Card).padding(12.dp)) {
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text(entry.type, color = color, fontWeight = FontWeight.Medium)
+                    Text(entry.timestamp.substringAfter("T").take(8), color = TextMuted, fontSize = 11.sp)
+                }
+                Text(entry.raw, color = TextMuted, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DhField(label: String, value: String, secret: Boolean = false, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = TextMain,
+            unfocusedTextColor = TextMain,
+            focusedBorderColor = Cyan,
+            unfocusedBorderColor = Line,
+            focusedLabelColor = Cyan,
+            unfocusedLabelColor = TextMuted,
+            cursorColor = Cyan,
+        ),
+    )
+}
+
+@Composable
+private fun CopyCode(code: String) {
+    val context = LocalContext.current
+    SoftButton("复制", code.isNotBlank()) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("device", code))
+    }
+}
+
+@Composable
+private fun HistoryRow(items: List<String>, enabled: Boolean, onSend: (String) -> Unit) {
+    items.take(5).forEach { text ->
+        Text(text, color = if (enabled) Cyan else TextMuted, fontSize = 13.sp, modifier = Modifier.clickable(enabled = enabled) { onSend(text) })
+    }
+}
+
+@Composable
+private fun Info(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = TextMuted, fontSize = 13.sp)
+        Text(value, color = TextMain, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
+    }
+}
+
+private fun linkLabel(state: UiState): String = when (state.status) {
+    ConnStatus.Disconnected -> "未连接"
+    ConnStatus.Connecting -> "正在连接"
+    ConnStatus.Reconnecting -> "等待重连"
+    ConnStatus.Connected -> when (state.deviceOnline) {
+        true -> "设备在线"
+        false -> "设备离线"
+        null -> "服务已连接"
+    }
+}
+
+private fun linkColor(state: UiState) = when {
+    state.status != ConnStatus.Connected -> Amber
+    state.deviceOnline == true -> Green
+    state.deviceOnline == false -> Coral
+    else -> Amber
+}
+
+private fun chargeText(charging: Boolean?) = when (charging) {
+    true -> "充电中"
+    false -> "未充电"
+    null -> "充电未知"
+}
+
+private fun colorLabel(progress: com.ccsvip.dhcontrol.protocol.RouteProgress) = when (progress) {
+    com.ccsvip.dhcontrol.protocol.RouteProgress.Completed -> "已过"
+    com.ccsvip.dhcontrol.protocol.RouteProgress.Active -> "当前"
+    com.ccsvip.dhcontrol.protocol.RouteProgress.Pending -> "未到"
+}
+
+private fun modeLabel(key: String) = when (key) {
+    "explain" -> "讲解"
+    "guide" -> "带路"
+    else -> "未分配"
+}
+
+private fun micLabel(state: UiState, target: AsrTarget): String {
+    if (state.asrTarget != target) return "语音"
+    return when (state.asrPhase) {
+        com.ccsvip.dhcontrol.client.AsrPhase.Starting -> "准备中"
+        com.ccsvip.dhcontrol.client.AsrPhase.Recording -> "录音中"
+        com.ccsvip.dhcontrol.client.AsrPhase.Finishing -> "识别中"
+        com.ccsvip.dhcontrol.client.AsrPhase.Idle -> "语音"
+    }
+}
