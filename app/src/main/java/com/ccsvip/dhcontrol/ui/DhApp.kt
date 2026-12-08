@@ -1,6 +1,7 @@
 package com.ccsvip.dhcontrol.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -24,11 +25,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -72,10 +73,10 @@ import com.ccsvip.dhcontrol.protocol.taskTypeLabel
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("总览", Icons.Filled.Home),
-    Route("路线", Icons.Filled.Map),
-    Talk("对话", Icons.Filled.GraphicEq),
-    Device("设备", Icons.Filled.Memory),
-    Logs("报文", Icons.Filled.ReceiptLong),
+    Route("路线", Icons.Filled.Place),
+    Talk("对话", Icons.Filled.Call),
+    Device("设备", Icons.Filled.Settings),
+    Logs("报文", Icons.AutoMirrored.Filled.List),
 }
 
 private data class Confirm(val title: String, val body: String, val ok: String, val danger: Boolean, val run: () -> Unit)
@@ -159,7 +160,14 @@ fun DhApp(model: AppModel) {
 @Composable
 private fun HomePage(state: UiState, model: AppModel, ask: (String, String, String, Boolean, () -> Unit) -> Unit) {
     val client = model.client
+    val context = LocalContext.current
     var reveal by remember { mutableStateOf(false) }
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val raw = result.data?.getStringExtra(QrScanActivity.EXTRA_VALUE).orEmpty()
+        runCatching { client.bindDeviceCode(raw) }
+            .onFailure { client.toast(it.message ?: "扫码失败", true) }
+    }
     val (task, inner) = getCurrentTasks(state.snapshot)
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Header(state) }
@@ -169,6 +177,9 @@ private fun HomePage(state: UiState, model: AppModel, ask: (String, String, Stri
                 DhField("端口", state.config.port) { client.setConfig(state.config.copy(port = it)) }
                 DhField("设备号", state.config.deviceCode, secret = !reveal) { client.setConfig(state.config.copy(deviceCode = it)) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SoftButton("扫码绑定", true) {
+                        scanLauncher.launch(Intent(context, QrScanActivity::class.java))
+                    }
                     SoftButton(if (reveal) "隐藏设备号" else "显示设备号", true) { reveal = !reveal }
                     CopyCode(state.config.deviceCode)
                 }

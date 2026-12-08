@@ -1,1 +1,9 @@
-# 未开启混淆。保留文件是 Android Gradle 插件的默认引用。
+-keep class com.ccsvip.dhcontrol.** { *; }
+-keep class com.google.zxing.** { *; }
+-keep class androidx.camera.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn com.google.zxing.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**

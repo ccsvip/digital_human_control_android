@@ -32,7 +32,9 @@ import com.ccsvip.dhcontrol.protocol.extractRuntimeDevice
 import com.ccsvip.dhcontrol.protocol.isAsrDone
 import com.ccsvip.dhcontrol.protocol.isErrorResponse
 import com.ccsvip.dhcontrol.protocol.isVoiceBound
+import com.ccsvip.dhcontrol.protocol.maskDeviceCode
 import com.ccsvip.dhcontrol.protocol.messageType
+import com.ccsvip.dhcontrol.protocol.parseDeviceCodeFromScan
 import com.ccsvip.dhcontrol.protocol.newAsrRequestId
 import com.ccsvip.dhcontrol.protocol.parseAsrDeviceStatus
 import com.ccsvip.dhcontrol.protocol.parseAsrTranscript
@@ -154,6 +156,15 @@ class Client(context: Context) {
     }
 
     fun setConfig(config: ConnectionConfig) = update { it.copy(config = config) }
+
+    fun bindDeviceCode(raw: String) {
+        val code = parseDeviceCodeFromScan(raw)
+            ?: throw IllegalArgumentException("二维码里没有设备号")
+        val config = _state.value.config.copy(deviceCode = code)
+        prefs.saveConfig(config)
+        update { it.copy(config = config) }
+        toast("已绑定设备号 ${maskDeviceCode(code)}")
+    }
 
     fun connect(reconnect: Boolean = false) {
         val config = _state.value.config
