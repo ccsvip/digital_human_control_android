@@ -160,10 +160,33 @@ class Client(context: Context) {
     fun bindDeviceCode(raw: String) {
         val code = parseDeviceCodeFromScan(raw)
             ?: throw IllegalArgumentException("二维码里没有设备号")
-        val config = _state.value.config.copy(deviceCode = code)
-        prefs.saveConfig(config)
-        update { it.copy(config = config) }
+        applyDeviceCode(code)
         toast("已绑定设备号 ${maskDeviceCode(code)}")
+    }
+
+    fun switchDevice(code: String) {
+        val trimmed = code.trim()
+        if (trimmed.isEmpty()) {
+            toast("设备号为空", true)
+            return
+        }
+        val state = _state.value
+        val connectedToThis = state.status == ConnStatus.Connected && activeDeviceCode == trimmed
+        if (connectedToThis) {
+            applyDeviceCode(trimmed)
+            toast("当前就是这台设备")
+            return
+        }
+        val linkingThis = (state.status == ConnStatus.Connecting || state.status == ConnStatus.Reconnecting) &&
+            activeDeviceCode == trimmed
+        if (linkingThis) {
+            applyDeviceCode(trimmed)
+            toast("正在连接这台设备")
+            return
+        }
+        applyDeviceCode(trimmed)
+        toast("正在切换到 ${deviceLabel(trimmed)}")
+        connect()
     }
 
     fun connect(reconnect: Boolean = false) {
@@ -1140,6 +1163,19 @@ class Client(context: Context) {
         })
     }
 
+    private fun applyDeviceCode(code: String) {
+        val trimmed = code.trim()
+        val config = _state.value.config.copy(deviceCode = trimmed)
+        prefs.saveConfig(config)
+        update { it.copy(config = config) }
+        rememberDevice(trimmed, null)
+    }
+
+    private fun deviceLabel(code: String): String {
+        val name = _state.value.deviceHistory.find { it.code == code }?.name?.trim().orEmpty()
+        return name.ifEmpty { maskDeviceCode(code) }
+    }
+
     private fun rememberDevice(code: String, name: String?) {
         val trimmed = code.trim()
         if (trimmed.isEmpty()) return
@@ -1164,7 +1200,7 @@ class Client(context: Context) {
     }
 
     private fun saveDevices(list: List<DeviceHistory>) {
-        val next = list.take(10)
+        val next = list.take(20)
         prefs.saveDevices(next)
         update { it.copy(deviceHistory = next) }
     }

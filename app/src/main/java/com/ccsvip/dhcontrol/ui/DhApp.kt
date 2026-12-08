@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,6 +71,7 @@ import com.ccsvip.dhcontrol.protocol.maskDeviceCode
 import com.ccsvip.dhcontrol.protocol.statusLabel
 import com.ccsvip.dhcontrol.protocol.taskDisplayName
 import com.ccsvip.dhcontrol.protocol.taskTypeLabel
+import com.ccsvip.dhcontrol.store.DeviceHistory
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("总览", Icons.Filled.Home),
@@ -183,17 +185,20 @@ private fun HomePage(state: UiState, model: AppModel, ask: (String, String, Stri
                     SoftButton(if (reveal) "隐藏设备号" else "显示设备号", true) { reveal = !reveal }
                     CopyCode(state.config.deviceCode)
                 }
-                if (state.deviceHistory.isNotEmpty()) {
-                    FieldLabel("最近设备")
-                    state.deviceHistory.take(4).forEach { entry ->
-                        Text(
-                            "${entry.name.ifBlank { "未命名" }}  ${maskDeviceCode(entry.code)}",
-                            color = Cyan,
-                            modifier = Modifier.clickable { client.setConfig(state.config.copy(deviceCode = entry.code)) },
-                            fontSize = 13.sp,
-                        )
-                    }
-                }
+                DeviceSwitchList(
+                    history = state.deviceHistory,
+                    currentCode = state.config.deviceCode,
+                    activeCode = state.activeConfig?.deviceCode.orEmpty(),
+                    status = state.status,
+                    reveal = reveal,
+                    onSwitch = { client.switchDevice(it) },
+                    onRemove = { entry ->
+                        val label = entry.name.ifBlank { maskDeviceCode(entry.code) }
+                        ask("移除设备", "从已扫列表去掉 $label？当前连接不受影响。", "移除", true) {
+                            client.removeDevice(entry.code)
+                        }
+                    },
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val busy = state.status == ConnStatus.Connecting || state.status == ConnStatus.Reconnecting
                     SoftButton(if (state.status == ConnStatus.Connected) "重新连接" else "连接", !busy) { client.connect() }
@@ -238,6 +243,72 @@ private fun HomePage(state: UiState, model: AppModel, ask: (String, String, Stri
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun DeviceSwitchList(
+    history: List<DeviceHistory>,
+    currentCode: String,
+    activeCode: String,
+    status: ConnStatus,
+    reveal: Boolean,
+    onSwitch: (String) -> Unit,
+    onRemove: (DeviceHistory) -> Unit,
+) {
+    FieldLabel("已扫设备（点一下切换）")
+    if (history.isEmpty()) {
+        Text("扫过的设备会记在这里，之后点一下就能换过去并连接。", color = TextMuted, fontSize = 12.sp)
+        return
+    }
+    val selected = currentCode.trim()
+    val active = activeCode.trim()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        history.forEach { entry ->
+            val isActive = active == entry.code && status != ConnStatus.Disconnected
+            val isSelected = selected == entry.code
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isActive || isSelected) Cyan.copy(alpha = 0.16f) else CardAlt)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clickable { onSwitch(entry.code) }
+                        .padding(vertical = 4.dp),
+                ) {
+                    Text(
+                        entry.name.ifBlank { "未命名设备" },
+                        color = TextMain,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp,
+                    )
+                    Text(
+                        if (reveal) entry.code else maskDeviceCode(entry.code),
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+                when {
+                    isActive && status == ConnStatus.Connected -> Pill("当前", Cyan)
+                    isActive -> Pill("连接中", Amber)
+                    isSelected -> Pill("已选", Blue)
+                    else -> Text(
+                        "切换",
+                        color = Cyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { onSwitch(entry.code) },
+                    )
+                }
+                SoftButton("移除", true, danger = true) { onRemove(entry) }
+            }
+        }
     }
 }
 

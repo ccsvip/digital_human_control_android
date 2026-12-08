@@ -47,10 +47,10 @@ class Prefs(context: Context) {
         val code = item.optString("code").trim()
         if (code.isEmpty()) return@mapNotNull null
         DeviceHistory(code, item.optString("name"), item.optString("lastUsedAt"))
-    }.take(10)
+    }.take(DEVICE_LIMIT)
 
     fun saveDevices(list: List<DeviceHistory>) {
-        writeArray(DEVICES, list.take(10).map {
+        writeArray(DEVICES, list.take(DEVICE_LIMIT).map {
             JSONObject().put("code", it.code).put("name", it.name).put("lastUsedAt", it.lastUsedAt)
         })
     }
@@ -127,6 +127,7 @@ class Prefs(context: Context) {
         private const val DEVICES = "digital-human-controller.device-history.v1"
         private const val SERVERS = "digital-human-controller.server-history.v1"
         private const val PRESENCE = "digital-human-controller.presence-alert.v1"
+        private const val DEVICE_LIMIT = 20
     }
 }
 
