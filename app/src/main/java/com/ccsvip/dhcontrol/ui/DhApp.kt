@@ -38,6 +38,8 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -51,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -226,6 +229,7 @@ private fun HomePage(state: UiState, model: AppModel, ask: (String, String, Stri
                 Text("最近快照 ${state.lastReceivedAt ?: "—"}", color = TextMuted, fontSize = 12.sp)
             }
         }
+        item { VolumePanel(state, model) }
         item {
             Panel("当前任务") {
                 Text(state.snapshot?.command?.name ?: "没有任务流程", color = TextMain, fontWeight = FontWeight.Medium)
@@ -243,6 +247,59 @@ private fun HomePage(state: UiState, model: AppModel, ask: (String, String, Stri
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun VolumePanel(state: UiState, model: AppModel) {
+    val client = model.client
+    val info = state.snapshot?.deviceInfo
+    val reported = info?.systemVolume
+    var draft by remember { mutableStateOf<Float?>(null) }
+    val shown = (draft ?: reported?.toFloat() ?: 50f).toInt().coerceIn(0, 100)
+    fun send(value: Int) {
+        runCatching { client.sendAction("setSystemVolume", ActionParams(volume = value.coerceIn(0, 100))) }
+            .onSuccess { client.toast("音量已设为 ${value.coerceIn(0, 100)}，等待设备确认") }
+            .onFailure { client.toast(it.message ?: "音量设置失败", true) }
+    }
+    Panel("设备音量") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("系统音量", color = TextMain, fontWeight = FontWeight.Medium)
+                Text(
+                    "设备回传 系统 ${reported?.let { "$it" } ?: "未知"} · 媒体 ${info?.mediaVolume?.let { "$it" } ?: "未知"}",
+                    color = TextMuted, fontSize = 12.sp,
+                )
+            }
+            Text("$shown", color = Cyan, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = shown.toFloat(),
+            onValueChange = { draft = it },
+            onValueChangeFinished = {
+                val value = (draft ?: shown.toFloat()).toInt().coerceIn(0, 100)
+                draft = null
+                send(value)
+            },
+            valueRange = 0f..100f,
+            steps = 99,
+            enabled = state.canControl,
+            colors = SliderDefaults.colors(
+                thumbColor = Cyan,
+                activeTrackColor = Cyan,
+                inactiveTrackColor = Line,
+                disabledThumbColor = TextMuted,
+                disabledActiveTrackColor = TextMuted,
+                disabledInactiveTrackColor = Line,
+            ),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            SoftButton("静音", state.canControl, Modifier.weight(1f)) { send(0) }
+            SoftButton("−10", state.canControl, Modifier.weight(1f)) { send(shown - 10) }
+            SoftButton("+10", state.canControl, Modifier.weight(1f)) { send(shown + 10) }
+            SoftButton("最大", state.canControl, Modifier.weight(1f)) { send(100) }
+        }
+        if (!state.canControl) Text("连接设备并收到状态快照后可调节。", color = TextMuted, fontSize = 12.sp)
     }
 }
 
@@ -314,7 +371,10 @@ private fun DeviceSwitchList(
 
 @Composable
 private fun Header(state: UiState) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(CardAlt).padding(20.dp)) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+            .background(Brush.linearGradient(listOf(CyanDim, CardAlt, InkRaised))).padding(20.dp),
+    ) {
         Text("数字人控制", color = TextMuted, fontSize = 13.sp)
         Text("现场控制台", color = TextMain, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))

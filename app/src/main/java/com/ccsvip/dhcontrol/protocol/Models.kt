@@ -10,6 +10,8 @@ data class DeviceInfo(
     val robotCharging: Boolean?,
     val robotNormal: Boolean,
     val robotErrorMessage: String,
+    val systemVolume: Int? = null,
+    val mediaVolume: Int? = null,
 )
 
 class TaskNode(

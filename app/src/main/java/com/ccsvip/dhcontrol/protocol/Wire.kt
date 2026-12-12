@@ -113,6 +113,7 @@ fun createDeviceAction(deviceCode: String, action: String, params: ActionParams 
         .put("text", jnull(params.text))
         .put("point", jnull(params.point))
         .put("pointName", jnull(params.pointName))
+    if (params.volume != null) payload.put("volume", params.volume)
     return JSONObject()
         .put("type", "device.action")
         .put("id", "web-${now36()}-${rand36(7)}")
@@ -193,6 +194,7 @@ data class ActionParams(
     val text: String? = null,
     val point: String? = null,
     val pointName: String? = null,
+    val volume: Int? = null,
 )
 
 fun ttsBody(text: String, voiceId: Int?): JSONObject {

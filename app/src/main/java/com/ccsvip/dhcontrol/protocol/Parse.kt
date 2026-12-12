@@ -142,6 +142,11 @@ fun parseFlowSnapshot(message: JSONObject): FlowSnapshot {
     if (rawInfo.opt("deviceName") !is String) throw IllegalArgumentException("deviceName 必须是字符串")
     if (rawInfo.opt("robotErrorMessage") !is String) throw IllegalArgumentException("robotErrorMessage 必须是字符串")
 
+    val volumeInfo = rawInfo.optJSONObject("volumeInfo")
+    fun volumeField(name: String): Int? {
+        val value = volumeInfo?.opt(name) as? Number ?: return null
+        return value.toInt().coerceIn(0, 100)
+    }
     val deviceInfo = DeviceInfo(
         deviceName = rawInfo.getString("deviceName"),
         robotConnected = requiredBoolean(rawInfo, "robotConnected", "robotConnected"),
@@ -150,6 +155,8 @@ fun parseFlowSnapshot(message: JSONObject): FlowSnapshot {
         robotCharging = if (rawInfo.isNull("robotCharging")) null else rawInfo.getBoolean("robotCharging"),
         robotNormal = requiredBoolean(rawInfo, "robotNormal", "robotNormal"),
         robotErrorMessage = rawInfo.getString("robotErrorMessage"),
+        systemVolume = volumeField("systemVolume"),
+        mediaVolume = volumeField("mediaVolume"),
     )
 
     val command = if (payload.isNull("command")) {

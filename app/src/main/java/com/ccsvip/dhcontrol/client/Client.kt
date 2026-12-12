@@ -300,6 +300,9 @@ class Client(context: Context) {
                 throw IllegalArgumentException("点位值和点位名称均不能为空")
             }
         }
+        if (action == "setSystemVolume" && (params.volume == null || params.volume !in 0..100)) {
+            throw IllegalArgumentException("音量必须是 0–100 的整数")
+        }
         var normalized = params
         if (action == "textQuestion" || action == "playText") normalized = params.copy(text = params.text?.trim())
         if (action == "navigateToPoint") {
