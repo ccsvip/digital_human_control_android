@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
@@ -69,7 +70,10 @@ import com.ccsvip.dhcontrol.client.LogDir
 import com.ccsvip.dhcontrol.client.UiState
 import com.ccsvip.dhcontrol.protocol.ActionParams
 import com.ccsvip.dhcontrol.protocol.ConnectionConfig
+import com.ccsvip.dhcontrol.protocol.SignageElement
+import com.ccsvip.dhcontrol.protocol.SignageInfo
 import com.ccsvip.dhcontrol.protocol.getCurrentTasks
+import com.ccsvip.dhcontrol.protocol.signageParams
 import com.ccsvip.dhcontrol.protocol.maskDeviceCode
 import com.ccsvip.dhcontrol.protocol.statusLabel
 import com.ccsvip.dhcontrol.protocol.taskDisplayName
@@ -78,6 +82,7 @@ import com.ccsvip.dhcontrol.store.DeviceHistory
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Home("总览", Icons.Filled.Home),
+    Signage("信发", Icons.Filled.PlayArrow),
     Route("路线", Icons.Filled.Place),
     Talk("对话", Icons.Filled.Call),
     Device("设备", Icons.Filled.Settings),
@@ -136,6 +141,7 @@ fun DhApp(model: AppModel) {
         Box(Modifier.fillMaxSize().padding(padding).background(Ink)) {
             when (Tab.entries[tab]) {
                 Tab.Home -> HomePage(state, model, ask)
+                Tab.Signage -> SignagePage(state, model, ask)
                 Tab.Route -> RoutePage(state, model, ask)
                 Tab.Talk -> TalkPage(state, model, ask, mic)
                 Tab.Device -> DevicePage(state, model)
@@ -247,6 +253,254 @@ private fun HomePage(state: UiState, model: AppModel, ask: (String, String, Stri
             }
         }
         item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+private fun signageStatusLabel(status: String): String = when (status) {
+    "PLAYING" -> "播放中"
+    "PAUSED" -> "已暂停"
+    "STOPPED" -> "已停止"
+    "IDLE" -> "空闲"
+    else -> status.ifBlank { "未知" }
+}
+
+private fun signageElementTypeLabel(type: String): String = when (type) {
+    "MediaElement" -> "媒体"
+    "DocumentElement" -> "文档"
+    "LiveStreamElement" -> "直播"
+    "AudioElement" -> "音频"
+    "ImageElement" -> "图片"
+    "VideoElement" -> "视频"
+    "TextElement" -> "文本"
+    "WebElement" -> "网页"
+    else -> type.ifBlank { "元素" }
+}
+
+private fun formatPlayMs(ms: Long?): String {
+    if (ms == null || ms < 0) return "--:--"
+    val totalSeconds = ms / 1000
+    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
+@Composable
+private fun SignagePage(state: UiState, model: AppModel, ask: (String, String, String, Boolean, () -> Unit) -> Unit) {
+    val client = model.client
+    val signage = state.snapshot?.deviceInfo?.signage
+    val buttons = state.snapshot?.buttons ?: emptyMap()
+    fun send(action: String, params: ActionParams) {
+        runCatching { client.sendAction(action, params) }
+            .onSuccess { client.toast("指令已发送，等待设备状态更新") }
+            .onFailure { client.toast(it.message ?: "指令发送失败", true) }
+    }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Header(state) }
+        if (signage == null) {
+            item {
+                Panel("信发节目") {
+                    Text("设备还没有上报信发状态。", color = TextMain, fontWeight = FontWeight.Medium)
+                    Text(
+                        "连上正在播信发节目的设备、收到状态快照后，这里会显示节目、页面和每个元素的播放进度，并按大屏回传的可用按钮开放控制。",
+                        color = TextMuted, fontSize = 13.sp,
+                    )
+                    SoftButton("刷新状态", state.status == ConnStatus.Connected && !state.isQuerying) { client.requestState() }
+                }
+            }
+        } else {
+            item {
+                Panel("信发节目") {
+                    Text(signage.programName ?: signage.programId ?: "未命名节目", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill(signageStatusLabel(signage.programStatus), if (signage.programStatus == "PLAYING") Green else Amber)
+                        if (!signage.programType.isNullOrBlank()) Pill(signage.programType, Cyan)
+                        if (!signage.playMode.isNullOrBlank()) Pill(signage.playMode, TextMuted)
+                    }
+                    val pageIndex = signage.pageIndex
+                    val pageCount = signage.pageCount
+                    Text(
+                        if (pageIndex != null && pageCount != null) "当前第 ${pageIndex + 1} 页 / 共 $pageCount 页" else "页码未知",
+                        color = TextMain, fontSize = 14.sp,
+                    )
+                    // 节目级控制：可用性完全按状态帧顶层 buttons 渲染，false 的直接禁用。
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        SoftButton("暂停节目", state.canControl && buttons["pauseProgram"] == true, Modifier.weight(1f)) {
+                            send("pauseProgram", signageParams(signage))
+                        }
+                        SoftButton("恢复节目", state.canControl && buttons["resumeProgram"] == true, Modifier.weight(1f)) {
+                            send("resumeProgram", signageParams(signage))
+                        }
+                        SoftButton("重启节目", state.canControl && buttons["restartProgram"] == true, Modifier.weight(1f)) {
+                            send("restartProgram", signageParams(signage))
+                        }
+                        SoftButton("停止节目", state.canControl && buttons["stopProgram"] == true, Modifier.weight(1f), danger = true) {
+                            ask("停止当前节目？", "节目播放将被停止，设备会以新的状态快照确认结果。", "停止", true) {
+                                send("stopProgram", signageParams(signage))
+                            }
+                        }
+                    }
+                    if (buttons["setProgramPage"] == true && pageIndex != null && pageCount != null && pageCount > 1) {
+                        // 注意：setProgramPage 在 248 日志窗口内无人按过，payload 按与 seekElement 相同的
+                        // 上下文字段 + 目标 pageIndex 组装，属待真机回帧确认的一项（见仓库 README）。
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            SoftButton("上一页", state.canControl && pageIndex > 0, Modifier.weight(1f)) {
+                                send("setProgramPage", signageParams(signage).copy(pageIndex = pageIndex - 1))
+                            }
+                            SoftButton("下一页", state.canControl && pageIndex < pageCount - 1, Modifier.weight(1f)) {
+                                send("setProgramPage", signageParams(signage).copy(pageIndex = pageIndex + 1))
+                            }
+                        }
+                    }
+                }
+            }
+            item { SignageVolumePanel(state, model) }
+            items(signage.elements, key = { it.elementId }) { element ->
+                SignageElementPanel(state, signage, element, ask) { action, params -> send(action, params) }
+            }
+        }
+        item { Spacer(Modifier.height(8.dp)) }
+    }
+}
+
+@Composable
+private fun SignageVolumePanel(state: UiState, model: AppModel) {
+    val info = state.snapshot?.deviceInfo
+    Panel("信发音量") {
+        SignageVolumeRow("系统音量", info?.systemVolume, state.canControl) { value ->
+            runCatching { model.client.sendAction("setSystemVolume", ActionParams(volume = value)) }
+                .onSuccess { model.client.toast("系统音量已设为 $value，等待设备确认") }
+                .onFailure { model.client.toast(it.message ?: "音量设置失败", true) }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+        SignageVolumeRow("媒体音量", info?.mediaVolume, state.canControl) { value ->
+            runCatching { model.client.sendAction("setMediaVolume", ActionParams(volume = value)) }
+                .onSuccess { model.client.toast("媒体音量已设为 $value，等待设备确认") }
+                .onFailure { model.client.toast(it.message ?: "音量设置失败", true) }
+        }
+    }
+}
+
+@Composable
+private fun SignageVolumeRow(label: String, reported: Int?, enabled: Boolean, onSend: (Int) -> Unit) {
+    var draft by remember { mutableStateOf<Float?>(null) }
+    val shown = (draft ?: reported?.toFloat() ?: 50f).toInt().coerceIn(0, 100)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = TextMain, fontWeight = FontWeight.Medium)
+        Text("$shown", color = Cyan, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+    }
+    Slider(
+        value = shown.toFloat(),
+        onValueChange = { draft = it },
+        onValueChangeFinished = {
+            val value = (draft ?: shown.toFloat()).toInt().coerceIn(0, 100)
+            draft = null
+            onSend(value)
+        },
+        valueRange = 0f..100f,
+        steps = 99,
+        enabled = enabled,
+        colors = SliderDefaults.colors(
+            thumbColor = Cyan,
+            activeTrackColor = Cyan,
+            inactiveTrackColor = Line,
+            disabledThumbColor = TextMuted,
+            disabledActiveTrackColor = TextMuted,
+            disabledInactiveTrackColor = Line,
+        ),
+    )
+}
+
+@Composable
+private fun SignageElementPanel(
+    state: UiState,
+    signage: SignageInfo,
+    element: SignageElement,
+    ask: (String, String, String, Boolean, () -> Unit) -> Unit,
+    send: (String, ActionParams) -> Unit,
+) {
+    val play = element.playStatus
+    val base = signageParams(signage, element)
+    // 卡头按 Stitch 稿：一行式 —— 左「类型 · 名称」、右状态胶囊（Panel 的 action 槽）。
+    Panel(
+        "${signageElementTypeLabel(element.elementType)} · ${element.elementName}",
+        action = { Pill(signageStatusLabel(play?.status ?: ""), if (play?.status == "PLAYING") Green else Amber) },
+    ) {
+        val resource = element.resources.firstOrNull { it.resourceId == play?.resourceId } ?: element.resources.firstOrNull()
+        if (resource?.resourceName != null) Pill(resource.resourceName, TextMuted)
+        if (element.elementType == "LiveStreamElement") {
+            Text("直播流播放中", color = TextMuted, fontSize = 13.sp)
+        }
+        if (play != null && (play.durationMs != null || play.positionMs != null)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("进度", color = TextMuted, fontSize = 12.sp)
+                Text("${formatPlayMs(play.positionMs)} / ${formatPlayMs(play.durationMs)}", color = TextMain, fontSize = 13.sp)
+            }
+        }
+        val doc = play?.documentPage
+        if (doc?.pageNumber != null) {
+            Text("文档第 ${doc.pageNumber} 页${doc.pageCount?.let { " / 共 $it 页" } ?: ""}", color = TextMain, fontSize = 13.sp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            SoftButton("播放", state.canControl && element.buttons["playElement"] == true, Modifier.weight(1f)) {
+                send("playElement", base)
+            }
+            SoftButton("暂停", state.canControl && element.buttons["pauseElement"] == true, Modifier.weight(1f)) {
+                send("pauseElement", base)
+            }
+            SoftButton("继续", state.canControl && element.buttons["resumeElement"] == true, Modifier.weight(1f)) {
+                send("resumeElement", base)
+            }
+            SoftButton("停止", state.canControl && element.buttons["stopElement"] == true, Modifier.weight(1f), danger = true) {
+                ask("停止这个元素？", "「${element.elementName}」将被停止，设备会以新的状态快照确认结果。", "停止", true) {
+                    send("stopElement", base)
+                }
+            }
+        }
+        if (element.buttons["seekElement"] == true) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SoftButton("快退 10 秒", state.canControl, Modifier.weight(1f)) {
+                    send("seekElement", base.copy(offsetMs = -10_000))
+                }
+                SoftButton("快进 10 秒", state.canControl, Modifier.weight(1f)) {
+                    send("seekElement", base.copy(offsetMs = 10_000))
+                }
+            }
+            val duration = play?.durationMs
+            val position = play?.positionMs
+            if (duration != null && duration > 0 && position != null) {
+                var draft by remember(element.elementId) { mutableStateOf<Float?>(null) }
+                val shown = (draft ?: position.toFloat()).coerceIn(0f, duration.toFloat())
+                Slider(
+                    value = shown,
+                    onValueChange = { draft = it },
+                    onValueChangeFinished = {
+                        val target = (draft ?: shown).toLong().coerceIn(0, duration)
+                        draft = null
+                        send("seekElement", base.copy(positionMs = target))
+                    },
+                    valueRange = 0f..duration.toFloat(),
+                    enabled = state.canControl,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Cyan,
+                        activeTrackColor = Cyan,
+                        inactiveTrackColor = Line,
+                        disabledThumbColor = TextMuted,
+                        disabledActiveTrackColor = TextMuted,
+                        disabledInactiveTrackColor = Line,
+                    ),
+                )
+            }
+        }
+        // setDocumentPage 同 setProgramPage：buttons 已声明支持，payload 按文档当前页的
+        // previous/next 页码组装，属待真机回帧确认的一项（见仓库 README）。
+        if (element.buttons["setDocumentPage"] == true && doc?.pageNumber != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                SoftButton("文档上一页", state.canControl && doc.previousPageNumber != null, Modifier.weight(1f)) {
+                    send("setDocumentPage", base.copy(pageNumber = doc.previousPageNumber))
+                }
+                SoftButton("文档下一页", state.canControl && doc.nextPageNumber != null, Modifier.weight(1f)) {
+                    send("setDocumentPage", base.copy(pageNumber = doc.nextPageNumber))
+                }
+            }
+        }
     }
 }
 

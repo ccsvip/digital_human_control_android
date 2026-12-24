@@ -121,6 +121,88 @@ private fun parseTask(value: Any?, path: String): TaskNode {
     return TaskNode(task, inner)
 }
 
+/**
+ * 解析 deviceInfo.signageInfo（信发节目状态）。这是后加的字段，解析必须容错：
+ * 结构对不上时返回 null，绝不能让信发字段的问题拖垮整帧状态解析。
+ */
+fun parseSignageInfo(raw: JSONObject?): SignageInfo? {
+    if (raw == null) return null
+    return try {
+        fun s(key: String): String? = if (raw.opt(key) is String) raw.getString(key).ifBlank { null } else null
+        fun longField(obj: JSONObject, key: String): Long? = (obj.opt(key) as? Number)?.toLong()
+        fun intField(obj: JSONObject, key: String): Int? = (obj.opt(key) as? Number)?.toInt()
+        val elements = mutableListOf<SignageElement>()
+        val rawElements = raw.optJSONArray("elements")
+        if (rawElements != null) {
+            for (index in 0 until rawElements.length()) {
+                val el = rawElements.optJSONObject(index) ?: continue
+                val elementId = if (el.opt("elementId") is String) el.getString("elementId") else continue
+                val resources = mutableListOf<SignageResource>()
+                val rawResources = el.optJSONArray("resources")
+                if (rawResources != null) {
+                    for (r in 0 until rawResources.length()) {
+                        val res = rawResources.optJSONObject(r) ?: continue
+                        val rid = if (res.opt("resourceId") is String) res.getString("resourceId") else continue
+                        resources += SignageResource(
+                            resourceId = rid,
+                            resourceType = if (res.opt("resourceType") is String) res.getString("resourceType") else "",
+                            resourceName = if (res.opt("resourceName") is String) res.getString("resourceName") else null,
+                        )
+                    }
+                }
+                val playRaw = el.optJSONObject("playStatus")
+                val playStatus = playRaw?.let { ps ->
+                    val docRaw = ps.optJSONObject("documentPage")
+                    SignagePlayStatus(
+                        status = if (ps.opt("status") is String) ps.getString("status") else "",
+                        resourceId = if (ps.opt("resourceId") is String) ps.getString("resourceId") else null,
+                        positionMs = longField(ps, "positionMs"),
+                        durationMs = longField(ps, "durationMs"),
+                        documentPage = docRaw?.let { doc ->
+                            SignageDocumentPage(
+                                pageNumber = intField(doc, "pageNumber"),
+                                pageCount = intField(doc, "pageCount"),
+                                previousPageNumber = intField(doc, "previousPageNumber"),
+                                nextPageNumber = intField(doc, "nextPageNumber"),
+                            )
+                        },
+                    )
+                }
+                val elButtons = mutableMapOf<String, Boolean>()
+                val rawElButtons = el.optJSONObject("buttons")
+                if (rawElButtons != null) {
+                    for (key in ELEMENT_BUTTON_KEYS) {
+                        if (rawElButtons.opt(key) is Boolean) elButtons[key] = rawElButtons.getBoolean(key)
+                    }
+                }
+                elements += SignageElement(
+                    elementId = elementId,
+                    elementType = if (el.opt("elementType") is String) el.getString("elementType") else "",
+                    elementName = if (el.opt("elementName") is String) el.getString("elementName") else elementId,
+                    playMode = if (el.opt("playMode") is String) el.getString("playMode") else "",
+                    resources = resources,
+                    playStatus = playStatus,
+                    buttons = elButtons,
+                )
+            }
+        }
+        SignageInfo(
+            programStatus = s("programStatus") ?: "",
+            programId = s("programId"),
+            programName = s("programName"),
+            programType = s("programType"),
+            updatedAt = longField(raw, "updatedAt"),
+            pageId = s("pageId"),
+            pageIndex = intField(raw, "pageIndex"),
+            pageCount = intField(raw, "pageCount"),
+            playMode = s("playMode"),
+            elements = elements,
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
+
 fun parseFlowSnapshot(message: JSONObject): FlowSnapshot {
     if (message.opt("type") != "device.task_flow.state") throw IllegalArgumentException("消息类型不是设备状态")
     val payload = requiredObject(message.opt("payload"), "payload")
@@ -157,6 +239,7 @@ fun parseFlowSnapshot(message: JSONObject): FlowSnapshot {
         robotErrorMessage = rawInfo.getString("robotErrorMessage"),
         systemVolume = volumeField("systemVolume"),
         mediaVolume = volumeField("mediaVolume"),
+        signage = parseSignageInfo(rawInfo.optJSONObject("signageInfo")),
     )
 
     val command = if (payload.isNull("command")) {
@@ -202,7 +285,11 @@ fun parseFlowSnapshot(message: JSONObject): FlowSnapshot {
         if (innerStatus == null) throw IllegalArgumentException("当前子任务缺少状态")
     }
     val rawButtons = requiredObject(payload.opt("buttons"), "buttons")
-    val buttons = BUTTON_KEYS.associateWith { key -> requiredBoolean(rawButtons, key, "buttons.$key") }
+    val buttons = BUTTON_KEYS.associateWith { key -> requiredBoolean(rawButtons, key, "buttons.$key") }.toMutableMap()
+    // 节目级信发按钮是后加的字段，老设备不回传时不报错，只在回传了才纳入（sendAction 按此校验）。
+    for (key in PROGRAM_BUTTON_KEYS) {
+        if (rawButtons.opt(key) is Boolean) buttons[key] = rawButtons.getBoolean(key)
+    }
     return FlowSnapshot(
         deviceCode = if (payload.opt("deviceCode") is String) payload.getString("deviceCode") else "",
         deviceInfo = deviceInfo,

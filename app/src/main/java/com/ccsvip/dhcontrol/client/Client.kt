@@ -7,6 +7,8 @@ import com.ccsvip.dhcontrol.audio.LocalPlayer
 import com.ccsvip.dhcontrol.audio.PcmCapture
 import com.ccsvip.dhcontrol.protocol.ActionParams
 import com.ccsvip.dhcontrol.protocol.BUTTON_KEYS
+import com.ccsvip.dhcontrol.protocol.ELEMENT_BUTTON_KEYS
+import com.ccsvip.dhcontrol.protocol.PROGRAM_BUTTON_KEYS
 import com.ccsvip.dhcontrol.protocol.ConnectionConfig
 import com.ccsvip.dhcontrol.protocol.DeviceVoiceInfo
 import com.ccsvip.dhcontrol.protocol.VoiceTone
@@ -287,6 +289,18 @@ class Client(context: Context) {
             if (BUTTON_KEYS.contains(action) && snapshot.buttons[action] != true) {
                 throw IllegalArgumentException("最新设备状态已禁止此操作")
             }
+            if (PROGRAM_BUTTON_KEYS.contains(action) && snapshot.buttons[action] != true) {
+                throw IllegalArgumentException("最新设备状态已禁止此节目操作")
+            }
+            if (ELEMENT_BUTTON_KEYS.contains(action)) {
+                val signage = snapshot.deviceInfo.signage
+                    ?: throw IllegalArgumentException("设备未上报信发状态，无法控制元素")
+                val element = signage.elements.firstOrNull { it.elementId == params.elementId }
+                    ?: throw IllegalArgumentException("目标元素已变化，请等待最新状态后重试")
+                if (element.buttons[action] != true) {
+                    throw IllegalArgumentException("最新设备状态已禁止对此元素的操作")
+                }
+            }
         }
         if (action == "jumpToNavigationStep") {
             val target = buildRoutePoints(snapshot, true).any { it.stepId == params.stepId && it.canNavigate }
@@ -300,8 +314,11 @@ class Client(context: Context) {
                 throw IllegalArgumentException("点位值和点位名称均不能为空")
             }
         }
-        if (action == "setSystemVolume" && (params.volume == null || params.volume !in 0..100)) {
+        if ((action == "setSystemVolume" || action == "setMediaVolume") && (params.volume == null || params.volume !in 0..100)) {
             throw IllegalArgumentException("音量必须是 0–100 的整数")
+        }
+        if (action == "seekElement" && params.positionMs == null && params.offsetMs == null) {
+            throw IllegalArgumentException("seekElement 必须带 positionMs 或 offsetMs")
         }
         var normalized = params
         if (action == "textQuestion" || action == "playText") normalized = params.copy(text = params.text?.trim())

@@ -25,6 +25,25 @@ val BUTTON_KEYS = listOf(
     "endRecording",
 )
 
+/** 节目级信发动作：可用性由状态帧顶层 buttons 同名字段声明（248 实机日志实测）。 */
+val PROGRAM_BUTTON_KEYS = listOf(
+    "pauseProgram",
+    "resumeProgram",
+    "stopProgram",
+    "restartProgram",
+    "setProgramPage",
+)
+
+/** 元素级信发动作：可用性由每个元素自己的 buttons 同名字段声明（248 实机日志实测）。 */
+val ELEMENT_BUTTON_KEYS = listOf(
+    "playElement",
+    "pauseElement",
+    "resumeElement",
+    "stopElement",
+    "seekElement",
+    "setDocumentPage",
+)
+
 data class ConnectionConfig(
     val server: String = Defaults.SERVER,
     val port: String = Defaults.PORT,
@@ -114,10 +133,37 @@ fun createDeviceAction(deviceCode: String, action: String, params: ActionParams 
         .put("point", jnull(params.point))
         .put("pointName", jnull(params.pointName))
     if (params.volume != null) payload.put("volume", params.volume)
+    // 信发动作的附加字段，字段名与形态均按 248 实机日志中已出现的 device.action 帧对齐。
+    if (params.programId != null) payload.put("programId", params.programId)
+    if (params.updatedAt != null) payload.put("updatedAt", params.updatedAt)
+    if (params.pageId != null) payload.put("pageId", params.pageId)
+    if (params.playMode != null) payload.put("playMode", params.playMode)
+    if (params.elementId != null) payload.put("elementId", params.elementId)
+    if (params.resourceId != null) payload.put("resourceId", params.resourceId)
+    if (params.positionMs != null) payload.put("positionMs", params.positionMs)
+    if (params.offsetMs != null) payload.put("offsetMs", params.offsetMs)
+    if (params.pageIndex != null) payload.put("pageIndex", params.pageIndex)
+    if (params.pageNumber != null) payload.put("pageNumber", params.pageNumber)
     return JSONObject()
         .put("type", "device.action")
         .put("id", "web-${now36()}-${rand36(7)}")
         .put("payload", payload)
+}
+
+/**
+ * 组装信发动作的公共上下文：与 248 日志中实测的帧一致，
+ * 节目级动作带 programId/updatedAt/pageId（resumeProgram 另带 playMode），
+ * 元素级动作再带 elementId 与当前 resourceId。
+ */
+fun signageParams(info: SignageInfo, element: SignageElement? = null): ActionParams {
+    return ActionParams(
+        programId = info.programId,
+        updatedAt = info.updatedAt,
+        pageId = info.pageId,
+        playMode = if (element == null) info.playMode else null,
+        elementId = element?.elementId,
+        resourceId = element?.playStatus?.resourceId ?: element?.resources?.firstOrNull()?.resourceId,
+    )
 }
 
 fun createPointGroupRequest(deviceCode: String): JSONObject {
@@ -195,6 +241,17 @@ data class ActionParams(
     val point: String? = null,
     val pointName: String? = null,
     val volume: Int? = null,
+    // 信发专用（见 PROGRAM_BUTTON_KEYS / ELEMENT_BUTTON_KEYS）
+    val programId: String? = null,
+    val updatedAt: Long? = null,
+    val pageId: String? = null,
+    val playMode: String? = null,
+    val elementId: String? = null,
+    val resourceId: String? = null,
+    val positionMs: Long? = null,
+    val offsetMs: Long? = null,
+    val pageIndex: Int? = null,
+    val pageNumber: Int? = null,
 )
 
 fun ttsBody(text: String, voiceId: Int?): JSONObject {

@@ -12,6 +12,52 @@ data class DeviceInfo(
     val robotErrorMessage: String,
     val systemVolume: Int? = null,
     val mediaVolume: Int? = null,
+    val signage: SignageInfo? = null,
+)
+
+/** 信发（signage）状态，来自 deviceInfo.signageInfo；字段全部按 248 实机日志实测结构解析，缺失即为 null/空。 */
+data class SignageDocumentPage(
+    val pageNumber: Int?,
+    val pageCount: Int?,
+    val previousPageNumber: Int?,
+    val nextPageNumber: Int?,
+)
+
+data class SignagePlayStatus(
+    val status: String,
+    val resourceId: String?,
+    val positionMs: Long?,
+    val durationMs: Long?,
+    val documentPage: SignageDocumentPage?,
+)
+
+data class SignageResource(
+    val resourceId: String,
+    val resourceType: String,
+    val resourceName: String?,
+)
+
+data class SignageElement(
+    val elementId: String,
+    val elementType: String,
+    val elementName: String,
+    val playMode: String,
+    val resources: List<SignageResource>,
+    val playStatus: SignagePlayStatus?,
+    val buttons: Map<String, Boolean>,
+)
+
+data class SignageInfo(
+    val programStatus: String,
+    val programId: String?,
+    val programName: String?,
+    val programType: String?,
+    val updatedAt: Long?,
+    val pageId: String?,
+    val pageIndex: Int?,
+    val pageCount: Int?,
+    val playMode: String?,
+    val elements: List<SignageElement>,
 )
 
 class TaskNode(
