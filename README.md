@@ -26,7 +26,7 @@ HTTP 请求带 `X-Device-Code`。POST 另带 `Content-Type: application/json`。
 - 音量：`setSystemVolume / setMediaVolume` 双滑杆（松手才发送），回显 `volumeInfo`。
 - 动作帧公共上下文与日志实测一致：节目级带 `programId/updatedAt/pageId`（恢复另带 `playMode`），元素级再带 `elementId/resourceId`。
 
-**待真机确认两项**：`setProgramPage`（节目切页，带目标 `pageIndex`）与 `setDocumentPage`（文档翻页，带目标 `pageNumber`）——大屏在 `buttons` 里声明支持，但抓日志的窗口内无人按过、无实样帧。两项都按 buttons 声明才显示，首次使用请对照服务器日志回帧确认；若大屏不认，只需改 `Wire.kt` 里这两个动作的字段名，UI 不用动。
+**确认状态（2026-12-24 15:40 二次抓日志后）**：`setProgramPage` 已实证——真实帧 payload 只有 `programId`/`updatedAt`/`pageIndex`（不带 pageId/playMode），v1.3.1 起用 `programPageParams` 按实证组帧。`pauseProgram`/`stopProgram`/`restartProgram`/`resumeProgram` 也已全部抓到实样（节目级动作在不同控制端有带上下文与裸帧两种形态，本端沿用带上下文形态，后端透传、大屏均可执行）。仅剩 `setDocumentPage`（文档翻页，带目标 `pageNumber`）仍无实样：大屏在 `buttons` 里声明支持（状态帧里大量为 true），但两个日志窗口内都无人按过；字段名与状态帧 `documentPage.pageNumber` 及协议文档的页码命名一致，首次使用请对照服务器日志回帧确认，若大屏不认只需改 `Wire.kt` 里该动作的字段名，UI 不用动。
 
 UI 按 Stitch 设计稿落地（项目「数字人控制 · 信发面板 UI」）：深色 Ink/Cyan 配色不变，卡头一行式（类型·名称 + 右侧状态胶囊），主控制 4 按钮一排、次级动作 2 按钮一排，禁用态灰字无 tint，音量/进度共用同一滑杆样式，元素卡按能力分级厚度（直播卡最薄）。
 

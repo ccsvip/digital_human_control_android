@@ -155,6 +155,19 @@ fun createDeviceAction(deviceCode: String, action: String, params: ActionParams 
  * 节目级动作带 programId/updatedAt/pageId（resumeProgram 另带 playMode），
  * 元素级动作再带 elementId 与当前 resourceId。
  */
+/**
+ * setProgramPage 的实证组帧：2026-12-24 15:xx 在 248 日志抓到真实帧，
+ * payload 只有 programId/updatedAt/pageIndex，不带 pageId/playMode，
+ * 与节目级其他动作不同，单独组装。
+ */
+fun programPageParams(info: SignageInfo, pageIndex: Int): ActionParams {
+    return ActionParams(
+        programId = info.programId,
+        updatedAt = info.updatedAt,
+        pageIndex = pageIndex,
+    )
+}
+
 fun signageParams(info: SignageInfo, element: SignageElement? = null): ActionParams {
     return ActionParams(
         programId = info.programId,

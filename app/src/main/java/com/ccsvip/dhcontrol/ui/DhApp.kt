@@ -73,6 +73,7 @@ import com.ccsvip.dhcontrol.protocol.ConnectionConfig
 import com.ccsvip.dhcontrol.protocol.SignageElement
 import com.ccsvip.dhcontrol.protocol.SignageInfo
 import com.ccsvip.dhcontrol.protocol.getCurrentTasks
+import com.ccsvip.dhcontrol.protocol.programPageParams
 import com.ccsvip.dhcontrol.protocol.signageParams
 import com.ccsvip.dhcontrol.protocol.maskDeviceCode
 import com.ccsvip.dhcontrol.protocol.statusLabel
@@ -338,14 +339,14 @@ private fun SignagePage(state: UiState, model: AppModel, ask: (String, String, S
                         }
                     }
                     if (buttons["setProgramPage"] == true && pageIndex != null && pageCount != null && pageCount > 1) {
-                        // 注意：setProgramPage 在 248 日志窗口内无人按过，payload 按与 seekElement 相同的
-                        // 上下文字段 + 目标 pageIndex 组装，属待真机回帧确认的一项（见仓库 README）。
+                        // setProgramPage 已于 2026-12-24 在 248 日志实证：payload 只有
+                        // programId/updatedAt/pageIndex，用 programPageParams 单独组装。
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             SoftButton("上一页", state.canControl && pageIndex > 0, Modifier.weight(1f)) {
-                                send("setProgramPage", signageParams(signage).copy(pageIndex = pageIndex - 1))
+                                send("setProgramPage", programPageParams(signage, pageIndex - 1))
                             }
                             SoftButton("下一页", state.canControl && pageIndex < pageCount - 1, Modifier.weight(1f)) {
-                                send("setProgramPage", signageParams(signage).copy(pageIndex = pageIndex + 1))
+                                send("setProgramPage", programPageParams(signage, pageIndex + 1))
                             }
                         }
                     }
