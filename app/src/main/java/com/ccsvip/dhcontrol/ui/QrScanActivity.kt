@@ -177,8 +177,8 @@ private fun QrScanScreen(onResult: (String) -> Unit, onCancel: () -> Unit) {
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column {
-                Text("扫描设备二维码", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                Text("对准设备上的二维码，识别后自动填入设备号", color = TextMuted, fontSize = 13.sp)
+                Text("扫描设备二维码", color = TextMain, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text("对准设备上的二维码，识别后自动填入设备号", color = TextMuted, fontSize = 15.sp)
             }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(
@@ -188,18 +188,18 @@ private fun QrScanScreen(onResult: (String) -> Unit, onCancel: () -> Unit) {
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                error?.let { Text(it, color = Coral, fontSize = 13.sp) }
+                error?.let { Text(it, color = Coral, fontSize = 15.sp) }
                 if (!granted) {
-                    SoftButton("去系统设置授权", true) {
+                    SoftButton("去系统设置授权", true, Modifier.fillMaxWidth(), filled = true) {
                         context.startActivity(
                             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SoftButton("取消", true, danger = true, onClick = onCancel)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    SoftButton("取消", true, Modifier.weight(1f), danger = true, onClick = onCancel)
                     val flash = camera?.cameraInfo?.hasFlashUnit() == true
-                    SoftButton(if (torchOn) "关闭手电筒" else "打开手电筒", granted && flash) {
+                    SoftButton(if (torchOn) "关闭手电筒" else "打开手电筒", granted && flash, Modifier.weight(1f)) {
                         val next = !torchOn
                         camera?.cameraControl?.enableTorch(next)
                         torchOn = next

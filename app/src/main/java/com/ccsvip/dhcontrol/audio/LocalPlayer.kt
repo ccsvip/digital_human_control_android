@@ -32,8 +32,16 @@ class LocalPlayer(private val cacheDir: File) {
                 release(media, target)
                 true
             }
-            media.prepare()
-            media.start()
+            media.setOnPreparedListener { player ->
+                if (this.player !== player) return@setOnPreparedListener
+                try {
+                    player.start()
+                } catch (error: Exception) {
+                    release(player, target)
+                    onError(error.message ?: "音频播放失败")
+                }
+            }
+            media.prepareAsync()
         } catch (error: Exception) {
             release(media, target)
             onError(error.message ?: "音频播放失败")

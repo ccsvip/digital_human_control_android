@@ -94,31 +94,37 @@ private fun requiredObject(value: Any?, label: String): JSONObject {
     return value
 }
 
-private fun requiredBoolean(obj: JSONObject, key: String, label: String): Boolean {
-    if (obj.opt(key) !is Boolean) throw IllegalArgumentException("$label 必须是布尔值")
-    return obj.getBoolean(key)
+private fun parseTask(value: Any?, path: String): TaskNode {
+    val task = value as? JSONObject ?: JSONObject()
+    val inner = if (!task.has("inner_tasks") || task.isNull("inner_tasks")) {
+        null
+    } else {
+        val array = task.opt("inner_tasks")
+        if (array !is JSONArray) {
+            null
+        } else {
+            List(array.length()) { index -> parseTask(array.opt(index), "$path.inner_tasks[$index]") }
+        }
+    }
+    return TaskNode(task, inner)
 }
 
-private fun normalizeIndex(value: Any?, label: String): Int {
+private fun optionalBoolean(obj: JSONObject, key: String, default: Boolean): Boolean {
+    return if (obj.opt(key) is Boolean) obj.getBoolean(key) else default
+}
+
+private fun optionalString(obj: JSONObject, key: String): String {
+    return if (obj.opt(key) is String) obj.getString(key) else ""
+}
+
+private fun lenientIndex(value: Any?): Int {
     if (value == null || value == JSONObject.NULL) return -1
     if (value is Number && value.toDouble() == -1.0) return -1
     if (value is Number) {
         val number = value.toDouble()
         if (number % 1.0 == 0.0 && number >= 0 && number <= 2_147_483_647.0) return number.toInt()
     }
-    throw IllegalArgumentException("${label}索引无效")
-}
-
-private fun parseTask(value: Any?, path: String): TaskNode {
-    val task = requiredObject(value, path)
-    val inner = if (!task.has("inner_tasks") || task.isNull("inner_tasks")) {
-        null
-    } else {
-        val array = task.opt("inner_tasks")
-        if (array !is JSONArray) throw IllegalArgumentException("$path.inner_tasks 必须是数组")
-        List(array.length()) { index -> parseTask(array.get(index), "$path.inner_tasks[$index]") }
-    }
-    return TaskNode(task, inner)
+    return -1
 }
 
 /**
@@ -205,96 +211,73 @@ fun parseSignageInfo(raw: JSONObject?): SignageInfo? {
 
 fun parseFlowSnapshot(message: JSONObject): FlowSnapshot {
     if (message.opt("type") != "device.task_flow.state") throw IllegalArgumentException("消息类型不是设备状态")
-    val payload = requiredObject(message.opt("payload"), "payload")
-    if (!payload.has("command")) throw IllegalArgumentException("payload 缺少 command 字段")
-    val rawInfo = requiredObject(payload.opt("deviceInfo"), "deviceInfo")
+    val payload = message.opt("payload") as? JSONObject
+        ?: throw IllegalArgumentException("payload 必须是对象")
+    val rawInfo = payload.opt("deviceInfo") as? JSONObject ?: JSONObject()
     val battery = rawInfo.opt("robotBatteryPercent")
-    if (battery != null && battery != JSONObject.NULL) {
+    val batteryPercent = if (battery == null || battery == JSONObject.NULL) {
+        null
+    } else {
         val number = (battery as? Number)?.toDouble()
-        if (number == null || number % 1.0 != 0.0 || number < 0 || number > 100) {
-            throw IllegalArgumentException("robotBatteryPercent 必须是 0–100 的整数或 null")
-        }
+        if (number == null || number % 1.0 != 0.0 || number < 0 || number > 100) null else number.toInt()
     }
-    if (!rawInfo.isNull("robotIp") && rawInfo.opt("robotIp") !is String) {
-        throw IllegalArgumentException("robotIp 必须是字符串或 null")
-    }
-    if (!rawInfo.isNull("robotCharging") && rawInfo.opt("robotCharging") !is Boolean) {
-        throw IllegalArgumentException("robotCharging 必须是布尔值或 null")
-    }
-    if (rawInfo.opt("deviceName") !is String) throw IllegalArgumentException("deviceName 必须是字符串")
-    if (rawInfo.opt("robotErrorMessage") !is String) throw IllegalArgumentException("robotErrorMessage 必须是字符串")
-
     val volumeInfo = rawInfo.optJSONObject("volumeInfo")
     fun volumeField(name: String): Int? {
         val value = volumeInfo?.opt(name) as? Number ?: return null
         return value.toInt().coerceIn(0, 100)
     }
     val deviceInfo = DeviceInfo(
-        deviceName = rawInfo.getString("deviceName"),
-        robotConnected = requiredBoolean(rawInfo, "robotConnected", "robotConnected"),
-        robotIp = if (rawInfo.isNull("robotIp")) null else rawInfo.getString("robotIp"),
-        robotBatteryPercent = if (battery == null || battery == JSONObject.NULL) null else (battery as Number).toInt(),
-        robotCharging = if (rawInfo.isNull("robotCharging")) null else rawInfo.getBoolean("robotCharging"),
-        robotNormal = requiredBoolean(rawInfo, "robotNormal", "robotNormal"),
-        robotErrorMessage = rawInfo.getString("robotErrorMessage"),
+        deviceName = optionalString(rawInfo, "deviceName"),
+        robotConnected = optionalBoolean(rawInfo, "robotConnected", false),
+        robotIp = if (rawInfo.opt("robotIp") is String) rawInfo.getString("robotIp") else null,
+        robotBatteryPercent = batteryPercent,
+        robotCharging = if (rawInfo.opt("robotCharging") is Boolean) rawInfo.getBoolean("robotCharging") else null,
+        robotNormal = optionalBoolean(rawInfo, "robotNormal", true),
+        robotErrorMessage = optionalString(rawInfo, "robotErrorMessage"),
         systemVolume = volumeField("systemVolume"),
         mediaVolume = volumeField("mediaVolume"),
         signage = parseSignageInfo(rawInfo.optJSONObject("signageInfo")),
     )
 
-    val command = if (payload.isNull("command")) {
-        null
-    } else {
-        val rawCommand = requiredObject(payload.opt("command"), "command")
+    val command = run {
+        if (payload.isNull("command") || payload.opt("command") == null) return@run null
+        val rawCommand = payload.opt("command") as? JSONObject ?: return@run null
         val tasks = rawCommand.opt("tasks")
-        if (tasks !is JSONArray) throw IllegalArgumentException("command.tasks 必须是数组")
+        if (tasks !is JSONArray) return@run null
         val name = rawCommand.opt("name")
         TaskCommand(
             name = if (name is String && name.isNotBlank()) name else "未命名流程",
-            tasks = List(tasks.length()) { index -> parseTask(tasks.get(index), "command.tasks[$index]") },
+            tasks = List(tasks.length()) { index -> parseTask(tasks.opt(index), "command.tasks[$index]") },
         )
     }
 
-    val rawState = requiredObject(payload.opt("taskState"), "taskState")
-    for (key in listOf("taskIndex", "status", "innerTaskIndex", "innerTaskStatus")) {
-        if (!rawState.has(key)) throw IllegalArgumentException("taskState 缺少 $key 字段")
-    }
-    if (rawState.opt("status") !is String) throw IllegalArgumentException("主任务状态必须是字符串")
-    if (!rawState.isNull("innerTaskStatus") && rawState.opt("innerTaskStatus") !is String) {
-        throw IllegalArgumentException("子任务状态必须是字符串或 null")
-    }
-    val taskIndex = normalizeIndex(rawState.opt("taskIndex"), "主任务")
-    val innerTaskIndex = normalizeIndex(rawState.opt("innerTaskIndex"), "子任务")
-    val hasTask = taskIndex >= 0
-    val hasInner = innerTaskIndex >= 0
-    if (!hasTask) {
-        if (rawState.getString("status") != "IDLE") throw IllegalArgumentException("无主任务时状态必须为 IDLE")
-        if (hasInner) throw IllegalArgumentException("无主任务时不能存在当前子任务")
+    val rawState = payload.opt("taskState") as? JSONObject ?: JSONObject()
+    var taskIndex = lenientIndex(rawState.opt("taskIndex"))
+    var innerTaskIndex = lenientIndex(rawState.opt("innerTaskIndex"))
+    if (command == null || taskIndex >= command.tasks.size) taskIndex = -1
+    val innerStatus = if (rawState.opt("innerTaskStatus") is String) rawState.getString("innerTaskStatus") else null
+    if (taskIndex < 0) {
+        innerTaskIndex = -1
     } else {
-        if (command == null) throw IllegalArgumentException("有当前任务时 command 不能为 null")
-        if (taskIndex >= command.tasks.size) throw IllegalArgumentException("主任务索引超出任务数组范围")
-        if (rawState.getString("status") == "IDLE") throw IllegalArgumentException("有主任务时状态不能为 IDLE")
+        val inners = command?.tasks?.getOrNull(taskIndex)?.innerTasks ?: emptyList()
+        if (innerTaskIndex >= inners.size) innerTaskIndex = -1
     }
-    val innerStatus = if (rawState.isNull("innerTaskStatus")) null else rawState.getString("innerTaskStatus")
-    if (!hasInner) {
-        if (innerStatus != null) throw IllegalArgumentException("无当前子任务时子状态必须为 null")
-    } else {
-        if (!hasTask || command == null) throw IllegalArgumentException("有子任务时必须先有主任务")
-        val inners = command.tasks[taskIndex].innerTasks ?: emptyList()
-        if (innerTaskIndex >= inners.size) throw IllegalArgumentException("子任务索引超出子任务数组范围")
-        if (innerStatus == null) throw IllegalArgumentException("当前子任务缺少状态")
-    }
-    val rawButtons = requiredObject(payload.opt("buttons"), "buttons")
-    val buttons = BUTTON_KEYS.associateWith { key -> requiredBoolean(rawButtons, key, "buttons.$key") }.toMutableMap()
-    // 节目级信发按钮是后加的字段，老设备不回传时不报错，只在回传了才纳入（sendAction 按此校验）。
-    for (key in PROGRAM_BUTTON_KEYS) {
-        if (rawButtons.opt(key) is Boolean) buttons[key] = rawButtons.getBoolean(key)
+    val status = if (rawState.opt("status") is String) rawState.getString("status") else if (taskIndex < 0) "IDLE" else ""
+    val buttons = mutableMapOf<String, Boolean>()
+    val rawButtons = payload.opt("buttons") as? JSONObject
+    if (rawButtons != null) {
+        for (key in BUTTON_KEYS) {
+            if (rawButtons.opt(key) is Boolean) buttons[key] = rawButtons.getBoolean(key)
+        }
+        for (key in PROGRAM_BUTTON_KEYS) {
+            if (rawButtons.opt(key) is Boolean) buttons[key] = rawButtons.getBoolean(key)
+        }
     }
     return FlowSnapshot(
         deviceCode = if (payload.opt("deviceCode") is String) payload.getString("deviceCode") else "",
         deviceInfo = deviceInfo,
         command = command,
-        taskState = TaskState(taskIndex, rawState.getString("status"), innerTaskIndex, innerStatus),
+        taskState = TaskState(taskIndex, status, innerTaskIndex, if (innerTaskIndex < 0) null else innerStatus),
         buttons = buttons,
     )
 }
@@ -548,11 +531,23 @@ fun runtimeStatusOnline(status: String?): Boolean? = when (status?.trim()?.lower
     else -> null
 }
 
+private val PRESENCE_TYPES = setOf(
+    "device.online",
+    "device.offline",
+    "devices.online",
+    "devices.offline",
+    "devices.events",
+    "devices.event",
+    "device.event",
+    "device.presence",
+)
+
+private val PRESENCE_ONLINE = setOf("online", "connected")
+private val PRESENCE_OFFLINE = setOf("offline", "disconnect", "disconnected", "not_connected")
+
 fun parseDevicePresence(message: JSONObject, deviceCode: String): Boolean? {
-    val type = (message.opt("type") as? String)?.lowercase() ?: ""
-    if (!type.startsWith("device") || type.startsWith("device.runtime_config") || type == "device.task_flow.state") {
-        return null
-    }
+    val type = (message.opt("type") as? String)?.trim()?.lowercase() ?: ""
+    if (type !in PRESENCE_TYPES) return null
     val payload = message.optJSONObject("payload") ?: message
     val scopes = listOfNotNull(payload, payload.optJSONObject("device"), payload.optJSONObject("data"), payload.optJSONObject("event"))
     fun codeOf(obj: JSONObject): String {
@@ -566,14 +561,16 @@ fun parseDevicePresence(message: JSONObject, deviceCode: String): Boolean? {
             if (scope.opt(key) is Boolean) return scope.getBoolean(key)
         }
         for (key in listOf("status", "state", "event", "action")) {
-            val value = (scope.opt(key) as? String)?.lowercase() ?: ""
-            if (Regex("offline|disconnect").containsMatchIn(value)) return false
-            if (Regex("online|connected").containsMatchIn(value)) return true
+            val value = (scope.opt(key) as? String)?.trim()?.lowercase() ?: continue
+            if (value in PRESENCE_OFFLINE) return false
+            if (value in PRESENCE_ONLINE) return true
         }
     }
-    if (Regex("offline|disconnect").containsMatchIn(type)) return false
-    if (Regex("online|connected").containsMatchIn(type)) return true
-    return null
+    return when (type) {
+        "device.offline", "devices.offline" -> false
+        "device.online", "devices.online" -> true
+        else -> null
+    }
 }
 
 fun parseAsrDeviceStatus(source: Any?): AsrDeviceStatus {

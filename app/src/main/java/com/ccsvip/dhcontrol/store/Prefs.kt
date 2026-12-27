@@ -22,9 +22,9 @@ class Prefs(context: Context) {
         return try {
             val json = JSONObject(raw)
             ConnectionConfig(
-                server = json.optString("server", Defaults.SERVER).ifBlank { Defaults.SERVER },
-                port = json.optString("port", Defaults.PORT).ifBlank { Defaults.PORT },
-                deviceCode = json.optString("deviceCode", Defaults.DEVICE_CODE).ifBlank { Defaults.DEVICE_CODE },
+                server = json.optString("server").ifBlank { Defaults.SERVER },
+                port = json.optString("port").ifBlank { Defaults.PORT },
+                deviceCode = json.optString("deviceCode").ifBlank { Defaults.DEVICE_CODE },
             )
         } catch (_: Exception) {
             ConnectionConfig()

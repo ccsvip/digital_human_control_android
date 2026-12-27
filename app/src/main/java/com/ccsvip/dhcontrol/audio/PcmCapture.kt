@@ -36,7 +36,6 @@ class PcmCapture(
                     downsample(bytes, read, sourceRate, pending)
                     while (pending.size >= chunkSamples) emit(pending, chunkSamples)
                 }
-                if (pending.isNotEmpty()) emit(pending, pending.size)
             } finally {
                 runCatching { created.stop() }
                 created.release()
@@ -96,7 +95,7 @@ class PcmCapture(
             out[i * 2] = (sample and 0xff).toByte()
             out[i * 2 + 1] = ((sample shr 8) and 0xff).toByte()
         }
-        repeat(count) { pending.removeAt(0) }
+        pending.subList(0, count).clear()
         onChunk(out)
     }
 }

@@ -1,9 +1,10 @@
--keep class com.ccsvip.dhcontrol.** { *; }
--keep class com.google.zxing.** { *; }
--keep class androidx.camera.** { *; }
+# 应用代码用手写 JSONObject，不做整包 keep。
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
 -dontwarn okhttp3.**
 -dontwarn okio.**
--dontwarn com.google.zxing.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+-dontwarn com.google.zxing.**

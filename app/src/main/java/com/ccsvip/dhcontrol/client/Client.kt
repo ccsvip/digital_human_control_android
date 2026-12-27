@@ -3,6 +3,7 @@ package com.ccsvip.dhcontrol.client
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.ccsvip.dhcontrol.KeepAliveService
 import com.ccsvip.dhcontrol.audio.LocalPlayer
 import com.ccsvip.dhcontrol.audio.PcmCapture
 import com.ccsvip.dhcontrol.protocol.ActionParams
@@ -11,6 +12,7 @@ import com.ccsvip.dhcontrol.protocol.ELEMENT_BUTTON_KEYS
 import com.ccsvip.dhcontrol.protocol.PROGRAM_BUTTON_KEYS
 import com.ccsvip.dhcontrol.protocol.ConnectionConfig
 import com.ccsvip.dhcontrol.protocol.DeviceVoiceInfo
+import com.ccsvip.dhcontrol.protocol.FlowSnapshot
 import com.ccsvip.dhcontrol.protocol.VoiceTone
 import com.ccsvip.dhcontrol.protocol.buildAsrDeviceStatusUrl
 import com.ccsvip.dhcontrol.protocol.buildDeviceResourcesUrl
@@ -93,7 +95,10 @@ class Client(context: Context) {
         .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
-    private val wsHttp = http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val wsHttp = http.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
     private val jsonType = "application/json".toMediaType()
     private val lock = Any()
 
@@ -109,11 +114,11 @@ class Client(context: Context) {
     )
     val state: StateFlow<UiState> = _state
 
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
     @Volatile private var socketOpen = false
     private var generation = 0
     private var shouldReconnect = false
-    private var activeDeviceCode = ""
+    @Volatile private var activeDeviceCode = ""
     private var activeServer = "" to ""
     private var pointGroupReqId: String? = null
     private var taskModeReqId: String? = null
@@ -153,7 +158,7 @@ class Client(context: Context) {
             val connected = _state.value.status == ConnStatus.Connected
             if (!connected) return
             pollPresence()
-            main.postDelayed(this, 2_000)
+            main.postDelayed(this, 30_000)
         }
     }
 
@@ -192,13 +197,15 @@ class Client(context: Context) {
     }
 
     fun connect(reconnect: Boolean = false) {
-        val config = _state.value.config
+        val frozen = _state.value.activeConfig
+        val config = if (reconnect && frozen != null) frozen else _state.value.config
         val url = try {
             val built = buildWebSocketUrl(config)
             if (config.deviceCode.trim().isEmpty()) throw IllegalArgumentException("请输入设备号")
             built
         } catch (error: Exception) {
             shouldReconnect = false
+            KeepAliveService.stop(appContext)
             update { it.copy(status = ConnStatus.Disconnected, error = error.message ?: "连接配置无效") }
             return
         }
@@ -209,7 +216,7 @@ class Client(context: Context) {
         val deviceCode = config.deviceCode.trim()
         activeDeviceCode = deviceCode
         activeServer = config.server to config.port
-        prefs.saveConfig(config)
+        if (!reconnect) prefs.saveConfig(config)
         update {
             it.copy(
                 status = if (reconnect) ConnStatus.Reconnecting else ConnStatus.Connecting,
@@ -223,10 +230,12 @@ class Client(context: Context) {
         socketOpen = false
         previous?.close(1000, "reconnect")
         log(LogDir.System, if (reconnect) "reconnecting" else "connecting", url)
+        KeepAliveService.start(appContext)
         val created = try {
             wsHttp.newWebSocket(Request.Builder().url(url).build(), Listener())
         } catch (error: Exception) {
             shouldReconnect = false
+            KeepAliveService.stop(appContext)
             update {
                 it.copy(status = ConnStatus.Disconnected, error = "无法创建 WebSocket 连接，请检查地址和浏览器安全策略")
             }
@@ -238,6 +247,9 @@ class Client(context: Context) {
     fun disconnect() {
         shouldReconnect = false
         main.removeCallbacks(reconnectRunnable)
+        KeepAliveService.stop(appContext)
+        activeDeviceCode = ""
+        activeServer = "" to ""
         clearRealtime()
         update { it.copy(error = null, status = ConnStatus.Disconnected, activeConfig = null) }
         val current = socket
@@ -251,6 +263,7 @@ class Client(context: Context) {
     fun shutdown() {
         shouldReconnect = false
         main.removeCallbacksAndMessages(null)
+        KeepAliveService.stop(appContext)
         asr?.capture?.stop()
         asr = null
         player.stop()
@@ -279,8 +292,8 @@ class Client(context: Context) {
     fun sendAction(action: String, params: ActionParams = ActionParams()): JSONObject {
         val current = socket
         if (current == null || !socketOpen) throw IllegalArgumentException("WebSocket 尚未连接")
-        val code = _state.value.config.deviceCode.trim().ifEmpty { activeDeviceCode }
-        if (code.isEmpty()) throw IllegalArgumentException("设备号不能为空")
+        val code = activeDeviceCode.trim()
+        if (code.isEmpty()) throw IllegalArgumentException("当前没有已连接的设备")
         val snapshot = _state.value.snapshot
         if (action != "getState") {
             if (snapshot == null || _state.value.screenOnline != true) {
@@ -608,47 +621,52 @@ class Client(context: Context) {
         main.post(presencePoll)
     }
 
-    private fun onText(webSocket: WebSocket, raw: String) {
+    private fun onText(
+        webSocket: WebSocket,
+        message: JSONObject?,
+        type: String,
+        shown: String,
+        snapshotResult: Result<FlowSnapshot>?,
+        presence: Boolean?,
+    ) {
         if (webSocket !== socket) return
-        val message = try {
-            JSONObject(raw)
-        } catch (_: Exception) {
-            log(LogDir.Incoming, "invalid_json", raw)
+        if (message == null) {
+            log(LogDir.Incoming, "invalid_json", shown)
             update { it.copy(error = "收到无法解析的 JSON 消息") }
             return
         }
-        val type = messageType(message)
-        if (type != "asr.transcript") log(LogDir.Incoming, type, raw)
+        if (type != "asr.transcript") log(LogDir.Incoming, type, shown)
         if (type.startsWith("asr.")) {
             handleAsr(type, message)
             return
         }
-        parseDevicePresence(message, activeDeviceCode)?.let { online -> update { it.copy(deviceOnline = online) } }
+        presence?.let { online -> update { it.copy(deviceOnline = online) } }
         if (type == "device.task_flow.state") {
             main.removeCallbacks(queryTimeout)
-            try {
-                val snapshot = parseFlowSnapshot(message)
-                update {
-                    it.copy(
-                        isQuerying = false,
-                        snapshot = snapshot,
-                        screenOnline = true,
-                        deviceOnline = true,
-                        lastReceivedAt = nowIso(),
-                        error = null,
-                    )
-                }
-            } catch (error: Exception) {
-                update {
-                    it.copy(
-                        isQuerying = false,
-                        snapshot = null,
-                        screenOnline = null,
-                        lastReceivedAt = null,
-                        error = "状态快照无效：${error.message ?: "未知解析错误"}",
-                    )
-                }
-            }
+            val parsed = snapshotResult ?: runCatching { parseFlowSnapshot(message) }
+            parsed.fold(
+                onSuccess = { snapshot ->
+                    update {
+                        it.copy(
+                            isQuerying = false,
+                            snapshot = snapshot,
+                            screenOnline = true,
+                            deviceOnline = true,
+                            lastReceivedAt = nowIso(),
+                            error = null,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    log(LogDir.System, "snapshot_parse_error", error.message ?: "未知解析错误")
+                    update {
+                        it.copy(
+                            isQuerying = false,
+                            error = "本帧状态字段不完整，已保留上一帧：${error.message ?: "未知解析错误"}",
+                        )
+                    }
+                },
+            )
             return
         }
         if (type == "device.point_group") {
@@ -769,6 +787,7 @@ class Client(context: Context) {
             update { it.copy(status = ConnStatus.Reconnecting, error = "连接已断开，3 秒后自动重连") }
             main.postDelayed(reconnectRunnable, 3_000)
         } else {
+            KeepAliveService.stop(appContext)
             update { it.copy(status = ConnStatus.Disconnected) }
         }
     }
@@ -902,10 +921,12 @@ class Client(context: Context) {
         applyBoundVoice(null)
     }
 
-    private fun applyRuntime(source: Any?, code: String) {
+    private fun applyRuntime(source: Any?, code: String, updateOnline: Boolean = true) {
         val (found, info) = extractRuntimeDevice(source)
         if (!found || info == null) return
-        runtimeStatusOnline(info.status)?.let { online -> update { it.copy(deviceOnline = online) } }
+        if (updateOnline) {
+            runtimeStatusOnline(info.status)?.let { online -> update { it.copy(deviceOnline = online) } }
+        }
         update { it.copy(runtimeDevice = info) }
         if (info.name.isNotEmpty()) {
             lastDeviceName = info.name
@@ -930,7 +951,7 @@ class Client(context: Context) {
             val data = readJson(text)
             try {
                 if (status !in 200..299) throw IllegalArgumentException(readCloudError(data).ifEmpty { "HTTP $status" })
-                applyRuntime(data, code)
+                applyRuntime(data, code, updateOnline = false)
                 presencePollError = ""
             } catch (error: Exception) {
                 val message = error.message ?: "未知错误"
@@ -1147,10 +1168,10 @@ class Client(context: Context) {
     }
 
     private fun activeHttpConfig(): ConnectionConfig? {
-        val code = activeDeviceCode.ifEmpty { _state.value.config.deviceCode.trim() }
-        if (code.isEmpty()) return null
-        val server = activeServer.first.ifEmpty { _state.value.config.server }
-        val port = activeServer.second.ifEmpty { _state.value.config.port }
+        val code = activeDeviceCode.trim()
+        val server = activeServer.first.trim()
+        val port = activeServer.second.trim()
+        if (code.isEmpty() || server.isEmpty() || port.isEmpty()) return null
         return ConnectionConfig(server, port, code)
     }
 
@@ -1242,10 +1263,13 @@ class Client(context: Context) {
         }
     }
 
+    private fun clipLog(raw: String): String {
+        return if (raw.length > 8_000) raw.take(8_000) + "…（报文已截断显示）" else raw
+    }
+
     private fun log(direction: LogDir, type: String, raw: String) {
         logCounter += 1
-        val shown = if (raw.length > 8_000) raw.take(8_000) + "…（报文已截断显示）" else raw
-        val entry = LogEntry("${System.currentTimeMillis()}-$logCounter", direction, type, shown, nowIso())
+        val entry = LogEntry("${System.currentTimeMillis()}-$logCounter", direction, type, clipLog(raw), nowIso())
         update { it.copy(logs = (listOf(entry) + it.logs).take(50)) }
     }
 
@@ -1284,7 +1308,18 @@ class Client(context: Context) {
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            main.post { onText(webSocket, text) }
+            val message = try {
+                JSONObject(text)
+            } catch (_: Exception) {
+                val shown = clipLog(text)
+                main.post { onText(webSocket, null, "invalid_json", shown, null, null) }
+                return
+            }
+            val type = messageType(message)
+            val shown = clipLog(text)
+            val snapshot = if (type == "device.task_flow.state") runCatching { parseFlowSnapshot(message) } else null
+            val presence = parseDevicePresence(message, activeDeviceCode)
+            main.post { onText(webSocket, message, type, shown, snapshot, presence) }
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {

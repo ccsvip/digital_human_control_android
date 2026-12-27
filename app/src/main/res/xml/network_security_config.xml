@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 现场设备走内网 HTTP。主机由用户在连接页填写，包内不带真实地址。 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

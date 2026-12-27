@@ -23,7 +23,6 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -42,11 +41,6 @@ android {
 
     buildFeatures {
         compose = true
-    }
-
-    lint {
-        checkReleaseBuilds = false
-        abortOnError = false
     }
 
     packaging {
@@ -81,4 +75,6 @@ dependencies {
     implementation(libs.camera.view)
     implementation(libs.zxing.core)
     debugImplementation(libs.compose.ui.tooling)
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }

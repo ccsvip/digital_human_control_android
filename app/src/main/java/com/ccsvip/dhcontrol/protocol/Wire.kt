@@ -5,11 +5,11 @@ import org.json.JSONObject
 import java.net.URI
 import kotlin.random.Random
 
-/** 与网页端 DEFAULT_CONFIG 相同，不做改写。 */
+/** 包内不带现场地址和设备号，连接页由用户填写。 */
 object Defaults {
-    const val SERVER = "http://192.168.3.248"
+    const val SERVER = ""
     const val PORT = "8880"
-    const val DEVICE_CODE = "607d8074a632bd819b5a8f99ea714afeefd2d988ad82760350268fa30de42a33"
+    const val DEVICE_CODE = ""
 }
 
 val BUTTON_KEYS = listOf(
@@ -152,13 +152,11 @@ fun createDeviceAction(deviceCode: String, action: String, params: ActionParams 
 
 /**
  * 组装信发动作的公共上下文：与 248 日志中实测的帧一致，
- * 节目级动作带 programId/updatedAt/pageId（resumeProgram 另带 playMode），
+ * 节目级动作带 programId/updatedAt/pageId（resumeProgram 由调用方另带 playMode），
  * 元素级动作再带 elementId 与当前 resourceId。
- */
-/**
- * setProgramPage 的实证组帧：2026-12-24 15:xx 在 248 日志抓到真实帧，
- * payload 只有 programId/updatedAt/pageIndex，不带 pageId/playMode，
- * 与节目级其他动作不同，单独组装。
+ *
+ * setProgramPage 的实证组帧：payload 只有 programId/updatedAt/pageIndex，
+ * 不带 pageId/playMode，与节目级其他动作不同，单独用 programPageParams 组装。
  */
 fun programPageParams(info: SignageInfo, pageIndex: Int): ActionParams {
     return ActionParams(
@@ -173,7 +171,6 @@ fun signageParams(info: SignageInfo, element: SignageElement? = null): ActionPar
         programId = info.programId,
         updatedAt = info.updatedAt,
         pageId = info.pageId,
-        playMode = if (element == null) info.playMode else null,
         elementId = element?.elementId,
         resourceId = element?.playStatus?.resourceId ?: element?.resources?.firstOrNull()?.resourceId,
     )

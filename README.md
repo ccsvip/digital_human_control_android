@@ -38,4 +38,4 @@ UI 按 Stitch 设计稿落地（项目「数字人控制 · 信发面板 UI」�
 gradlew.bat assembleDebug
 ```
 
-调试包在 `app/build/outputs/apk/debug/app-debug.apk`。默认服务器、端口和设备号与网页端 `DEFAULT_CONFIG` 相同，可在连接页改掉。
+调试包在 `app/build/outputs/apk/debug/app-debug.apk`。服务器和设备号由连接页填写，包内不带现场地址或设备号。
