@@ -12,8 +12,8 @@ android {
         applicationId = "com.ccsvip.dhcontrol"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.3.1"
+        versionCode = 8
+        versionName = "1.3.2"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }

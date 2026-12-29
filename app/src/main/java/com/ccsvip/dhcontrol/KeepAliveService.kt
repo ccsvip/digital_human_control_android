@@ -30,10 +30,16 @@ class KeepAliveService : Service() {
 
     private fun promote() {
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } else {
-            startForeground(ID, notification)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } else {
+                startForeground(ID, notification)
+            }
+        }.onFailure {
+            // 前台化失败（如 FGS 类型权限校验不通过抛 SecurityException）时只停掉自己：
+            // 保活是尽力而为，绝不能让异常穿透 onCreate 把主进程一起崩掉
+            stopSelf()
         }
     }
 
